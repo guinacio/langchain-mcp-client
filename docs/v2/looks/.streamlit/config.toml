@@ -1,0 +1,26 @@
+[server]
+address = "localhost"
+
+[browser]
+gatherUsageStats = false
+
+[runner]
+magicEnabled = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#0B6B5B"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6F5"
+textColor = "#17211F"
+borderColor = "#DCE3E1"
+baseRadius = "6px"
+baseFontSize = 15
+codeFontSize = "13px"
+
+[theme.sidebar]
+backgroundColor = "#F3F6F5"
+secondaryBackgroundColor = "#FFFFFF"
