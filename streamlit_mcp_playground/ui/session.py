@@ -12,7 +12,7 @@ import streamlit as st
 from .. import render
 from ..security import Refused, Rules
 from ..types import Answer, HttpServer, ModelChoice, Policy, Server, ToolInfo
-from ..workspaces import Runtime, Workspace
+from ..workspaces import Runtime, Workspace, browser_example
 from .view import Node
 from .view import view as draw
 
@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     "adding": None,  # "stdio", "http" or "import" while the dialog is open
     "opened": 0,  # goes up when a dialog opens or closes, and is part of the keys of its fields
     "editing": None,  # the name of the server that the dialog changes
+    "suggested": False,  # the dialog was opened with the browser example filled in
     "setup": None,  # the provider whose dialog is open
     "choice": ModelChoice(),
     "choices": {},  # settings of the providers in this session
@@ -181,6 +182,12 @@ def _add(way: str) -> None:
     open_dialog(way if way in {"stdio", "http", "import"} else "stdio")
 
 
+def _browser() -> None:
+    """Fill in the dialog. Nothing starts, the person checks the command first."""
+    if workspace().rules.allow_stdio:
+        open_dialog("stdio", browser_example(), suggested=True)
+
+
 def _way(way: str) -> None:
     state.adding = way if way in {"stdio", "http", "import"} else "stdio"
 
@@ -227,6 +234,7 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "answer": _answer,
     "question": _question,
     "add": _add,
+    "browser": _browser,
     "way": _way,
     "edit": _edit,
     "sign_in": _sign_in,
@@ -285,12 +293,13 @@ def run_tool(server: str, tool: ToolInfo, arguments: dict[str, Any]) -> None:
         state.last[server, tool.name] = call_id
 
 
-def open_dialog(way: str, server: Server | None = None) -> None:
-    """Open the add server dialog, empty or with the values of a server."""
+def open_dialog(way: str, server: Server | None = None, suggested: bool = False) -> None:
+    """Open the add server dialog, empty or with the values of a server. A suggested server is a new one."""
     for key in [k for k in state if str(k).startswith("new-")]:
         del state[key]
     state.opened += 1
-    state.adding, state.editing, state.reviewed = way, server.name if server else None, None
+    state.adding, state.editing, state.reviewed = way, server.name if server and not suggested else None, None
+    state.suggested = suggested
     if server is None:
         return
     from ..security import join_args

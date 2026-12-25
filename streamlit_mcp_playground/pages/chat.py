@@ -140,12 +140,16 @@ def _connected(servers: list[ServerView]) -> None:
 
 
 def _first_run() -> None:
-    def way(key: str, picture: str, title: str, text: str) -> Node:
+    def way(act: list[str], picture: str, title: str, text: str) -> Node:
         label = h("span", {}, h("b", {}, title), h("small", {}, text))
-        return button("", ["add", key], icon(picture), label, icon("chevron"))
+        return button("", act, icon(picture), label, icon("chevron"))
 
     commands = workspace().rules.allow_stdio
-    stdio = way("stdio", "command", "Run a command", "A server on this computer, over stdio") if commands else None
+    stdio = (
+        way(["add", "stdio"], "command", "Run a command", "A server on this computer, over stdio") if commands else None
+    )
+    more = "Playwright MCP. You check the filled in command first. Needs Node.js and Chrome."
+    browser = way(["browser"], "play", "Give the model a browser", more) if commands else None
     lead = h(
         "div",
         {"class": "lead"},
@@ -159,9 +163,10 @@ def _first_run() -> None:
         button("btn primary", ["example"], "Start example"),
         h("div", {"class": "names"}, tuple(h("code", {}, name) for name in EXAMPLE_TOOLS)),
     )
-    http = way("http", "web", "Connect to a URL", "A remote server, over Streamable HTTP")
+    http = way(["add", "http"], "web", "Connect to a URL", "A remote server, over Streamable HTTP")
     about = "Run a server's tools yourself, or let a model use them while you watch each step."
     title = h("h1", {}, "What would you like to connect?")
     view(
-        h("div", {"class": "first"}, title, h("p", {}, about), lead, h("div", {"class": "pair"}, stdio, http)), "first"
+        h("div", {"class": "first"}, title, h("p", {}, about), lead, h("div", {"class": "pair"}, stdio, http, browser)),
+        "first",
     )

@@ -17,6 +17,7 @@ from .conftest import free_port, until
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Browser, Page, expect, sync_playwright
+from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 
 ROOT = Path(__file__).parent.parent
 ODD = ROOT / "tests" / "servers" / "odd.py"
@@ -131,6 +132,30 @@ def test_connect_run_a_tool_and_use_the_result_in_chat(page: Page) -> None:
     expect(page.locator(".attached")).to_contain_text("search_books result")
     ask(page, "Is Invisible Cities on the shelf?")
     expect(page.locator(".ask")).to_contain_text("With search_books result")
+
+
+def test_the_browser_example_only_fills_in_the_dialog(page: Page) -> None:
+    """One click must not start a command. And what the browser saves must not end up where the app runs."""
+    page.get_by_role("button", name="Give the model a browser").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_label("Command", exact=True)).to_have_value("npx")
+    expect(dialog.get_by_label("Name", exact=True)).to_have_value("browser")
+    expect(dialog.get_by_label("Arguments")).to_have_value("-y @playwright/mcp@latest --isolated")
+    expect(dialog).to_contain_text("needs Node.js and Google Chrome")
+    expect(dialog).to_contain_text("--browser msedge")
+    expect(dialog.locator(".review")).to_contain_text("npx -y @playwright/mcp@latest --isolated")
+    folder = Path(dialog.get_by_label("Folder").input_value())
+    try:
+        assert folder.is_dir() and not any(folder.iterdir())
+        assert not folder.resolve().is_relative_to(ROOT)
+    finally:
+        folder.rmdir()
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator(".servers")).to_contain_text("None connected yet")
+    page.locator(".side").get_by_role("button", name="Add").click()  # the next one is empty again
+    expect(dialog.get_by_label("Command", exact=True)).to_have_value("")
+    expect(dialog).not_to_contain_text("Google Chrome")
 
 
 def test_read_a_resource_and_use_a_prompt(page: Page) -> None:
@@ -497,6 +522,20 @@ def test_an_edit_survives_a_click_on_another_page(page: Page) -> None:
         expect(page.locator(".top [aria-current]")).to_contain_text("Prompts")
         go(page, "Tools")
         expect(page.get_by_role("textbox", name="query")).to_have_value(word)
+
+
+def test_the_server_sends_every_part_of_the_page_in_full(app: str, browser: Browser) -> None:
+    """Streamlit can send "the same as before" for a part that the browser just threw away. Then the page stops."""
+    page = browser.new_context().new_page()
+    messages: list[ForwardMsg] = []
+    page.on("websocket", lambda s: s.on("framereceived", lambda raw: messages.append(ForwardMsg.FromString(raw))))
+    page.goto(app)
+    start_example(page)
+    for name in ("Tools", "Prompts", "Tools"):
+        go(page, name)
+    page.context.close()
+    assert any(m.HasField("delta") for m in messages)
+    assert not any(m.HasField("ref_hash") for m in messages)
 
 
 def test_two_clicks_start_one_example(page: Page) -> None:

@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 import sys
+import tempfile
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -48,7 +49,16 @@ SWEEP = 15.0
 MAX_SERVERS = 30
 KEPT = 200  # manual calls and reads in one session
 EXAMPLE = StdioServer("library", sys.executable, ("-m", "streamlit_mcp_playground.example_server"))
+BROWSER = StdioServer("browser", "npx", ("-y", "@playwright/mcp@latest", "--isolated"))
 log = logging.getLogger(__name__)
+
+
+def browser_example() -> StdioServer:
+    """Playwright MCP, for a dialog that a person still has to confirm.
+
+    It saves pages and pictures in its folder, and its tools can read files there. So it gets its own empty folder.
+    """
+    return replace(BROWSER, cwd=tempfile.mkdtemp(prefix="mcp-playground-browser-"))
 
 
 class Workspace:

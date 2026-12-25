@@ -258,6 +258,7 @@
 .mcp .first .names code { padding: 2px 9px; border-radius: 7px; font-size: 12px; background: var(--well); color: var(--soft); }
 .mcp .first .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .mcp .first .pair button { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: light-dark(#f5f8f7, #162022); }
+.mcp .first .pair button:nth-child(3) { grid-column: 1 / -1; }
 .mcp .first .pair button:hover { background: var(--card); }
 .mcp .first .pair button > span:nth-child(2) { flex: 1; }
 .mcp .first .pair .i:first-child { color: var(--green); }

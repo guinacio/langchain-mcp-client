@@ -14,8 +14,8 @@ An app to try out servers that use the [Model Context Protocol](https://modelcon
 You need [uv](https://docs.astral.sh/uv/). It also gets Python for you.
 
 ```
-git clone https://github.com/guinacio/langchain-mcp-client.git
-cd langchain-mcp-client
+git clone https://github.com/guinacio/streamlit-mcp-playground.git
+cd streamlit-mcp-playground
 uv run streamlit run app.py
 ```
 
@@ -50,6 +50,8 @@ Anthropic and OpenAI were tried with real keys on Windows on 2026-12-25: full tu
 
 **Run a command.** The app shows the exact command and starts it only after you allow it. The program runs with your permissions and without a sandbox. It gets a few basic variables such as `PATH`, and only those other variables that you name.
 
+**Give the model a browser.** This button on the first page fills in the command for [Playwright MCP](https://github.com/microsoft/playwright-mcp). You check it, and only then it starts. It needs [Node.js](https://nodejs.org) and Google Chrome. To use Microsoft Edge instead, add `--browser msedge` to the arguments. Add `--headless` if you do not want to see the window. The browser starts without your own profile, so you are not signed in anywhere. Copies of pages and pictures go to a new temporary folder, not to the folder of the app.
+
 **Connect to a URL.** Sign in with nothing, a bearer token, a header of your choice, or OAuth.
 
 **Save list** writes your servers to a JSON file with an `mcpServers` list. The file has no token that you typed in a token field. It has addresses and arguments as you typed them, so do not put a secret there. **Import a list** reads such a file. Imported servers do not start by themselves.
@@ -72,8 +74,9 @@ Read this before you let other people use your copy.
 - If you change the address so that others can reach the app, it turns off commands, OAuth, keys from the environment and addresses on its own computer. `MCP_PLAYGROUND_ALLOW_STDIO=1` and `MCP_PLAYGROUND_ALLOW_ENV_KEYS=1` turn two of these on again. With the first one, everybody who can open the app can run programs on that computer.
 - A reverse proxy in front of the app must pass on the `Host` header. The app compares it with the address of the page.
 - Addresses on a private network are refused until you set `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1`.
-- "Read only" is what the server says about its own tool. The app cannot check it. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
-- Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call protects you only where there is one. With **Ask unless read only**, which is the default, a tool marked read only runs without a question. Such a tool can still send data out, for example a tool that reads a web address: the data can be in the address. Choose **Always ask** to see every call before it runs.
+- "Read only" is what the server says about its own tool. The app cannot check it, and it does not mean "stays on this computer". Some read only tools reach the internet, such as `fetch`, which reads web pages. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
+- Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call protects you only where there is one. With **Ask unless read only**, which is the default, a tool marked read only runs without a question.
+- Take care when one server reads your files and another one reaches the internet. A web page can hold hidden text that tells the model to read a file and then to open an address with the content of that file in it. If both tools are marked read only, this happens without a question. Choose **Always ask** when you connect servers like these together. Then you see every call, with the full address, before it runs.
 - Texts from servers are shown as text, never as HTML. Images in answers of a model become links, so that they do not load by themselves.
 
 ## What it does not do
@@ -87,7 +90,7 @@ If you need more than this, look at the official [MCP Inspector](https://github.
 
 ### Not in version 2 any more
 
-Version 1 had more features: the SSE transport, chats in a SQLite database, memory modes, a tool to search the history, saved configurations, presets and statistics for tools, and files in the chat. They are gone. The last code of version 1 is at the tag [`v1`](https://github.com/guinacio/langchain-mcp-client/tree/v1).
+Version 1 had more features: the SSE transport, chats in a SQLite database, memory modes, a tool to search the history, saved configurations, presets and statistics for tools, and files in the chat. They are gone. The last code of version 1 is at the tag [`v1`](https://github.com/guinacio/streamlit-mcp-playground/tree/v1).
 
 ## Development
 

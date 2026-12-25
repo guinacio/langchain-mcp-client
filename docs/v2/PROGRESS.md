@@ -21,7 +21,7 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 - Tried by the owner on Windows: the tests, and one full turn with Anthropic (`claude-haiku-4-5`, a tool call and an approval, 2026-12-25).
 - Tried on Windows on the same day, with `claude-haiku-5-5` and `gpt-4.1-mini`: the example server, the filesystem, time, fetch and Playwright servers over stdio, and DeepWiki over HTTP.
 - Not tried by anyone: Google and Ollama with a real key or model, OAuth with a real provider, and macOS by hand.
-- Open question for the owner: should **Always ask** be the default? A read only tool runs without a question and can still send data out. The README and the help text say so now.
+- Decided by the owner on 2026-12-25: **Ask unless read only** stays the default. A read only tool runs without a question and can still send data out. The README and the help text say so.
 
 ## Decided during the build
 
@@ -72,6 +72,9 @@ What the plan did not say, or what changed.
 | A typed key is refused when `OPENAI_CUSTOM_HEADERS` or `ANTHROPIC_CUSTOM_HEADERS` has a key. Google never uses Vertex AI. | These variables replaced the typed key with the key of the operator. |
 | Calls of one step to the same server run in the order of the model. Only calls that just read run at the same time. The questions for them can still be open together. | A picture of the browser was taken while the person still thought about the call that opened the page. The model then got the old page. |
 | After "Decline", the model is told that the call did not run and that nothing was changed. | With only "declined", `gpt-4.1-mini` said in 19 of 20 tries that it had created the file. With this text, in 0 of 20. |
+| The first page has an entry for Playwright MCP. It only fills in the dialog, with a new temporary folder. | The owner asked for it. It shows a server that keeps its state. The folder keeps its files, and what its tools can read, away from the folder of the app. |
+| `minCachedMessageSize` in `.streamlit/config.toml` is so large that Streamlit sends every part of the page in full. | Else it can refer to a part that the browser just threw away. Then the page stops with a connection error, and the click looks lost. One browser test failed in 8 of 40 tries because of this, and in 0 of 60 with the setting. |
+| The tests on macOS run only on a pull request to `main`. | Machines with macOS are scarce. One run got none and failed. |
 
 ## Reviews
 
@@ -88,7 +91,7 @@ The regression tests are in `tests/test_review.py`, `tests/test_pages.py` and `t
 
 Then other agents tried each fix again. They found places where a fix held only in part, and one new fault: a broken tool call without an ID stopped the chat for good. In the page, a second click on a card could end in an error, and Export covered the tabs at some widths. These are fixed too, with tests.
 
-After that, the owner and another reviewer found seven more points and a test that failed on Windows. Six points are fixed with tests. The seventh is the open question above.
+After that, the owner and another reviewer found seven more points and a test that failed on Windows. Six points are fixed with tests. The seventh is the decision about the default above.
 
 ## Known limits
 

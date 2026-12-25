@@ -12,6 +12,11 @@ magicEnabled = false
 # A full garbage collection after each run takes about 0.2 seconds here and stops all visitors. Python still does its own.
 postScriptGC = false
 
+[global]
+# Do not send "the same as before" for a part of the page. After quick clicks the browser may have thrown that part away,
+# and then the page stops with a connection error (Streamlit 1.69). In bytes, so no part is ever large enough.
+minCachedMessageSize = 1000000000
+
 [client]
 toolbarMode = "minimal"
 showErrorDetails = "none"

@@ -74,7 +74,21 @@ def _add(server, secret: str | None = None) -> str | None:
     st.rerun()
 
 
+def _about_browser() -> Node:
+    edge = h("code", {}, "--browser msedge")
+    return h(
+        "p",
+        {"class": "quiet"},
+        h("b", {}, "Playwright MCP gives the model a browser. It needs Node.js and Google Chrome on this computer."),
+        " To use Microsoft Edge instead, add ",
+        edge,
+        " to the arguments. Nothing starts before you allow it. Copies of pages and pictures go to the folder below.",
+    )
+
+
 def _stdio() -> None:
+    if state.suggested:
+        view(_about_browser(), "about-browser")
     name, command = st.columns(2)
     name.text_input("Name", placeholder="notes", key=new("name"))
     command.text_input("Command", placeholder="uvx", key=new("command"))
