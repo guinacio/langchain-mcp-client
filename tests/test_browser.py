@@ -245,6 +245,7 @@ def test_add_servers_and_show_hostile_text_as_text(page: Page, http_server) -> N
         page.locator(".out").get_by_role("button", name="Details").click()
         expect(page.locator(".st-key-panel")).to_contain_text("onerror=")
         page.locator(".close").click()
+        expect(page.locator(".st-key-panel")).to_have_count(0)
     # The help text of a field is Markdown for Streamlit.
     page.locator(".st-key-form [data-testid=stTooltipIcon]").first.hover()
     expect(page.get_by_test_id("stTooltipContent").first).to_contain_text("<script>")
@@ -315,6 +316,8 @@ def test_nothing_covers_the_page_switch(page: Page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 800})
     start_example(page)
     page.locator(".try").first.click()
+    expect(page.get_by_text("is on the shelf")).to_be_visible()
+    expect(page.locator(".stop")).to_have_count(0)
     page.locator(".step.call").click()
     expect(page.locator(".st-key-panel")).to_be_visible()
     for _ in range(2):  # with the panel and without

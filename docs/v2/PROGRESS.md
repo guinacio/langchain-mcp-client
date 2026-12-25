@@ -80,6 +80,7 @@ Then other agents tried each fix again. They found places where a fix held only 
 ## Known limits
 
 - A question that you did not send is lost when you go to another page. Streamlit does not tell the app what is in the message box.
+- Once in many test runs, a click on a row of the trace did nothing while an answer was arriving. In 576 more clicks under load it did not happen again, so the cause is not known. A second click works.
 - Behind a reverse proxy, the proxy must pass on the `Host` header, or the app refuses the page.
 - An older server can ask a question without saying for which call. With two calls at once, that question stays open until both end.
 - When an HTTP server stops, its status stays "Connected" until the next call. The call then shows the error.
