@@ -52,7 +52,11 @@ def test_the_example_over_stdio_and_http(library):
     space, name = library
     view = space.server(name)
     assert [t.name for t in view.tools][:2] == ["search_books", "list_loans"]
-    assert (len(view.tools), len(view.resources), len(view.prompts)) == (6, 3, 2)
+    assert (len(view.tools), len(view.resources), len(view.prompts)) == (
+        6,
+        6,
+        2,
+    )  # the files of the skill are resources too
 
     call = run(space, name, "search_books", query="cities", limit=2)
     assert (call.status, call.schema_ok, call.caller) == ("done", True, "person")

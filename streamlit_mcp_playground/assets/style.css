@@ -362,3 +362,12 @@
   .mcp .list .k { font-size: 0; gap: 0; }
   .mcp .out .ok { white-space: nowrap; }
 }
+.mcp .told { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; }
+.mcp .told svg { width: 16px; height: 16px; }
+.mcp .decide > .quiet { margin-bottom: 12px; }
+.mcp .files { margin-top: 10px; }
+.mcp .files .quiet, .mcp .list section > .quiet { padding: 6px 8px 2px; font-size: 13.5px; }
+.mcp .out.skill { padding: 4px 16px; box-shadow: none; background: var(--well); margin-top: 12px; }
+.mcp .out.skill .fields > div { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.mcp .out.skill .fields > div:first-child { border: 0; }
+.mcp .out.skill .fields dd { white-space: pre-line; }

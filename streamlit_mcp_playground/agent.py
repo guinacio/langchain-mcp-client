@@ -23,11 +23,25 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from mcp import types as mcp
 
 from .asks import Asks
-from .connections import Connection, Running
+from .connections import Connection, Running, explain
 from .convert import expands_to_more
 from .runs import Run
-from .security import kind_of, must_ask
-from .types import Ask, AskClosed, AskOpened, ModelStep, ModelStepChanged, Policy, TextDelta, ToolCall, ToolCallChanged
+from .security import Refused, kind_of, must_ask, visible
+from .skill_tools import NAMES as SKILL_TOOLS
+from .skill_tools import SkillTools
+from .types import (
+    Ask,
+    AskClosed,
+    AskOpened,
+    ContentBlock,
+    ModelStep,
+    ModelStepChanged,
+    Policy,
+    SkillInfo,
+    TextDelta,
+    ToolCall,
+    ToolCallChanged,
+)
 from .types import ToolInfo as Info
 
 with warnings.catch_warnings():
@@ -49,11 +63,11 @@ class Offered:
     info: Info
 
 
-def offer(connections: list[Connection]) -> list[Offered]:
-    """Give each tool a name that is unique and that every provider accepts."""
+def offer(connections: list[Connection], taken: frozenset[str] = frozenset()) -> list[Offered]:
+    """Give each tool a name that is unique and that every provider accepts. `taken` are names of this app."""
     pairs = [(c, t) for c in connections if c.view.status == "ready" for t in c.view.tools]
     names = [t.name for _, t in pairs]
-    taken: set[str] = set()
+    taken = set(taken)
     offered = []
     for connection, info in pairs:
         name = info.name if names.count(info.name) == 1 else f"{connection.view.server.name}__{info.name}"
@@ -140,15 +154,25 @@ def _limited(blocks: list[Any]) -> list[Any]:
 class Trace(AgentMiddleware):
     """Records each step, and asks the person before a call when the policy says so."""
 
-    def __init__(self, run: Run, offered: list[Offered], asks: Asks, policy: Callable[[], Policy], changed) -> None:
+    def __init__(
+        self,
+        run: Run,
+        offered: list[Offered],
+        asks: Asks,
+        policy: Callable[[], Policy],
+        changed: Callable[[Any], None],
+        skills: SkillTools | None = None,
+    ) -> None:
         super().__init__()
         self._run, self._asks, self._policy, self._changed = run, asks, policy, changed
+        self.skills = skills
         self._offered = {o.alias: o for o in offered}
         self._numbers = itertools.count(1)
         self.step = ""
         self.results: dict[str, ToolMessage] = {}
         self._earlier: dict[str, list[asyncio.Event]] = {}  # for each call of this step, what it waits for
         self._ended: dict[str, asyncio.Event] = {}
+        self._declined: set[str] = set()
 
     def add(self, event: Any) -> None:
         self._run.add(event)
@@ -207,6 +231,8 @@ class Trace(AgentMiddleware):
 
     async def _run_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         wanted = request.tool_call
+        if self.skills and wanted["name"] in SKILL_TOOLS:
+            return await self._read_skill(self.skills, wanted)
         found = self._offered.get(wanted["name"])
         call = ToolCall(
             id=f"{self._run.id}-c{next(self._numbers)}",
@@ -226,7 +252,8 @@ class Trace(AgentMiddleware):
         # The server can change its tools in the middle of a turn. The rule is about what the tool is now.
         info = self._now(found)
         if info and must_ask(info, self._policy()):
-            allowed = await self._ask(replace(call, status="waiting", kind=kind_of(info)), info)
+            ask = Ask(self._asks.new_id(), "approval", call.server, call.id, "", arguments=call.arguments, tool=info)
+            allowed = await self._ask(replace(call, status="waiting", kind=kind_of(info)), ask)
             if not allowed:
                 # Without "did not run", some models say that they did it.
                 text = "The person declined this call, so it did not run and nothing was changed. "
@@ -255,8 +282,57 @@ class Trace(AgentMiddleware):
     def _now(found: Offered) -> Info | None:
         return next((t for t in found.connection.view.tools if t.name == found.info.name), None)
 
-    async def _ask(self, call: ToolCall, info: Info) -> bool:
-        ask = Ask(self._asks.new_id(), "approval", call.server, call.id, "", arguments=call.arguments, tool=info)
+    async def _read_skill(self, skills: SkillTools, wanted: Any) -> ToolMessage:
+        """One of the two tools of this app. It reads a skill from the server, when the person allowed that skill."""
+        arguments = dict(wanted["args"]) if isinstance(wanted["args"], dict) else {}
+        server = visible(str(arguments.get("server", ""))[:60], lines=False)
+        started = self._run.clock.ms
+        call = ToolCall(
+            id=f"{self._run.id}-c{next(self._numbers)}",
+            server=server,
+            tool=wanted["name"],
+            arguments=arguments,
+            caller="model",
+            status="running",
+            started_at=datetime.now(UTC),
+            kind="read",
+            offset_ms=started,
+            host=True,
+        )
+        asked = False
+
+        async def ask(name: str, info: SkillInfo) -> bool:
+            nonlocal asked
+            asked = True
+            question = Ask(self._asks.new_id(), "skill", name, call.id, "", skill=info)
+            allowed = await self._ask(replace(call, status="waiting"), question, last=False)
+            if allowed:
+                self.update(replace(call, asked=True))
+            return allowed
+
+        self.update(call)
+        try:
+            text = await skills.run(wanted["name"], arguments, ask)
+        except Refused as error:
+            status = "declined" if asked and call.id in self._declined else "error"
+            took = 0 if status == "declined" else self._run.clock.ms - started
+            self.update(replace(call, status=status, error=str(error), asked=asked, duration_ms=took))
+            return ToolMessage(str(error), tool_call_id=wanted["id"], status="error")
+        except asyncio.CancelledError:
+            self.update(replace(call, status="cancelled", asked=asked, duration_ms=0))
+            raise
+        except Exception as error:  # the server did not answer, or the connection ended
+            text = f"The server did not send the skill. {explain(error)[1]}"[:MAX_TEXT]
+            self.update(
+                replace(call, status="error", error=text, asked=asked, duration_ms=self._run.clock.ms - started)
+            )
+            return ToolMessage(text, tool_call_id=wanted["id"], status="error")
+        took = self._run.clock.ms - started
+        self.update(replace(call, status="done", asked=asked, duration_ms=took, content=(ContentBlock("text", text),)))
+        return ToolMessage(text, tool_call_id=wanted["id"])
+
+    async def _ask(self, call: ToolCall, ask: Ask, last: bool = True) -> bool:
+        """Put a question to the person. With `last`, a "no" is the end of the call."""
         self.update(call)
         self.add(AskOpened(ask))
         try:
@@ -268,7 +344,9 @@ class Trace(AgentMiddleware):
         finally:
             self.add(AskClosed(ask.id))
         if answer.action != "accept":
-            self.update(replace(call, status="declined", asked=True, duration_ms=0))
+            self._declined.add(call.id)
+            if last:
+                self.update(replace(call, status="declined", asked=True, duration_ms=0))
         return answer.action == "accept"
 
     def _keep(self, message: Any) -> Any:
@@ -299,7 +377,11 @@ async def answer(
     model: BaseChatModel, trace: Trace, offered: list[Offered], messages: list[BaseMessage], new: list[BaseMessage]
 ) -> None:
     """Run one turn. Finished messages are added to `new` as they arrive, so they survive a stop or a failure."""
-    agent = create_agent(model, await _tools(offered, trace), middleware=[trace])
+    tools = await _tools(offered, trace)
+    extra = trace.skills.tools() if trace.skills else []
+    # Without skills there is no system message, so a chat is the same as before.
+    prompt = trace.skills.system_prompt if trace.skills and extra else None
+    agent = create_agent(model, [*tools, *extra], system_prompt=prompt or None, middleware=[trace])
     streamed: set[str] = set()
     last: AIMessage | None = None
     stream = agent.astream(

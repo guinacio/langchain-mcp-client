@@ -10,15 +10,19 @@ import asyncio
 import struct
 import zlib
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from fastmcp.utilities.types import Image
 from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
 server = FastMCP("Library desk", instructions="Search books, see loans, renew loans and cancel holds.")
+# One skill: how to work out the fee for a late book. The files are in the folder example_skills.
+server.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "example_skills"))
 MODERN = "2026-07-28"
 READ = ToolAnnotations(read_only_hint=True)
 Subject = Literal["fiction", "science", "history", "travel"]

@@ -14,6 +14,7 @@ import re
 import shlex
 import socket
 import sys
+import unicodedata
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -407,6 +408,30 @@ def redact(text: str, secrets: Iterable[str | None]) -> str:
     for secret in sorted({s for s in secrets if s and len(s) >= 4}, key=len, reverse=True):
         text = text.replace(secret, "(hidden)")
     return text
+
+
+# Text that a person or a model reads ------------------------------------------------------------------------
+
+
+# Characters without a shape that Unicode does not count as control or format characters.
+_BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0}
+
+
+def visible(text: str, lines: bool = True) -> str:
+    """Show characters that have no shape, or that turn the text around. They can hide what a person allows.
+
+    `lines=False` is for text that must fit on one line: it also shows line breaks and tabs.
+    """
+
+    def one(c: str) -> str:
+        if c == " " or (lines and c in "\n\t"):
+            return c
+        kind, number = unicodedata.category(c), ord(c)
+        hidden = kind[0] == "C" or kind[0] == "Z" or number in _BLANK
+        hidden = hidden or 0xFE00 <= number <= 0xFE0F or 0x180B <= number <= 0x180F or number >= 0xE0000
+        return {"\n": "\\n", "\t": "\\t", "\r": "\\r"}.get(c, f"\\u{number:04x}") if hidden else c
+
+    return "".join(map(one, text))
 
 
 # Approval -----------------------------------------------------------------------------------------------------

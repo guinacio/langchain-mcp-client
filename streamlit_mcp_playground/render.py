@@ -8,10 +8,9 @@ from __future__ import annotations
 import base64
 import json
 import re
-import unicodedata
 from typing import Any
 
-from .security import command_line, kind_of
+from .security import command_line, kind_of, visible
 from .types import (
     Ask,
     Attachment,
@@ -77,27 +76,6 @@ def plain(text: str) -> str:
 def command(server: StdioServer) -> str:
     """The whole command on one line, with every hidden character shown."""
     return visible(command_line(server), lines=False)
-
-
-# Characters without a shape that Unicode does not count as control or format characters.
-_BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0}
-
-
-def visible(text: str, lines: bool = True) -> str:
-    """Show characters that have no shape, or that turn the text around. They can hide what a person allows.
-
-    `lines=False` is for text that must fit on one line: it also shows line breaks and tabs.
-    """
-
-    def one(c: str) -> str:
-        if c == " " or (lines and c in "\n\t"):
-            return c
-        kind, number = unicodedata.category(c), ord(c)
-        hidden = kind[0] == "C" or kind[0] == "Z" or number in _BLANK
-        hidden = hidden or 0xFE00 <= number <= 0xFE0F or 0x180B <= number <= 0x180F or number >= 0xE0000
-        return {"\n": "\\n", "\t": "\\t", "\r": "\\r"}.get(c, f"\\u{number:04x}") if hidden else c
-
-    return "".join(map(one, text))
 
 
 def clip(text: str, limit: int = MAX_TEXT) -> str:
@@ -304,6 +282,8 @@ def summary(call: ToolCall) -> str:
     """A few words about the result. Only what can be read from the result itself."""
     if call.status != "done":
         return "" if call.status == "waiting" else STATUS[call.status]
+    if call.host:
+        return "Loaded" if call.tool == "read_skill" else "Read"
     data = unwrapped(call)
     if rows := rows_in(data):
         return many(len(rows), "item")
@@ -315,6 +295,8 @@ def summary(call: ToolCall) -> str:
 
 
 def request(call: ToolCall) -> dict[str, Any]:
+    if call.host:  # no tools/call went to the server. The app read the files of the skill with resources/read.
+        return {"tool of this app": call.tool, "arguments": call.arguments}
     return {"method": "tools/call", "params": {"name": call.tool, "arguments": call.arguments}}
 
 
@@ -536,6 +518,13 @@ def facts(values: dict[str, str], status: str) -> Node:
 def why(call: ToolCall, kind_label: str) -> str:
     if call.caller == "person":
         return "You ran it from Tools"
+    if call.host:
+        about = "A tool of this app. It reads a skill from the server"
+        if call.status == "waiting":
+            return f"{about}, so it needs your answer"
+        if call.asked:
+            return f"{about}. You {'declined' if call.status == 'declined' else 'allowed'} the skill"
+        return f"{about}. You allowed the skill before" if call.status == "done" else about
     if call.status == "waiting":
         return f"{kind_label}, so it needs your answer"
     if call.asked:
@@ -575,7 +564,7 @@ def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool =
                 "Status": STATUS[status],
                 "Time": seconds(call.duration_ms) or "-",
                 "Server": call.server or "-",
-                "Kind": label,
+                "Kind": "Reads a skill" if call.host else label,
             },
             status,
         ),

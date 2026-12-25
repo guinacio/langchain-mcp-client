@@ -9,6 +9,7 @@ dependencies = [
     "fastmcp>=4.2.11,<4.3",
     "httpx2>=2.18",
     "jsonschema>=4.26",
+    "pyyaml>=6.0",
     "langchain[mcp]>=1.7.1,<1.8",
     "langchain-anthropic>=1.9.3",
     "langchain-google-genai>=4.6.1",

@@ -22,15 +22,16 @@ import httpx2
 from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
+from fastmcp.skills import SkillsClientExtension
 from mcp import MCPError
 from mcp import types as mcp
 
-from . import convert
+from . import convert, skills
 from .asks import Asks
 from .clock import Clock
 from .oauth import SignIn
-from .security import Home, Refused, Rules, check_url, client_factory, environment, redact, token_auth
-from .types import Ask, Fetch, ServerView, StdioServer, ToolCall
+from .security import Home, Refused, Rules, check_url, client_factory, environment, redact, token_auth, visible
+from .types import Ask, ContentBlock, Fetch, ServerView, SkillFile, SkillInfo, StdioServer, ToolCall
 
 CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
 CALL_LIMIT = 300.0
@@ -107,6 +108,7 @@ class Connection:
                 message_handler=self._on_message,
                 log_handler=_no_log,
                 client_info=mcp.Implementation(name="mcp-playground", version="2"),
+                extensions=[SkillsClientExtension()],  # only says that this app knows skills (SEP-2640)
             )
             async with client:
                 # The library drops a result that does not match the output schema. This app shows it, and says so.
@@ -238,7 +240,29 @@ class Connection:
             found["resources"] += await items(client.list_resource_templates(), convert.template)
         if can is None or can.prompts is not None:
             found["prompts"] = await items(client.list_prompts(), convert.prompt)
-        return found
+        return found | await self._skills(client)
+
+    async def _skills(self, client: Client[Any]) -> dict[str, Any]:
+        """The skills that the server lists. Only the list: no file of a skill is fetched before it is needed."""
+        if not skills.offered_by(client):
+            return {"has_skills": False, "skills": (), "skills_note": ""}
+        try:
+            found, note = await asyncio.wait_for(skills.listed(client), LIST_LIMIT)
+        except Exception as error:  # a server with a broken list of skills can still be used for the rest
+            text = redact(explain(error, self._http_status)[1], [self._secret])
+            return {
+                "has_skills": True,
+                "skills": self.view.skills,
+                "skills_note": f"The list could not be read. {visible(text[:300], lines=False)}",
+            }
+        # A skill that was found by its address stays, unless the list now has it.
+        extra = tuple(s for s in self.view.skills if not s.listed and all(s.uri != f.uri for f in found))
+        return {"has_skills": True, "skills": (*found, *extra), "skills_note": note}
+
+    def keep_skill(self, info: SkillInfo) -> None:
+        """Add an entry that `skills/get` sent, or put it in the place of the old one."""
+        kept = [info if s.uri == info.uri else s for s in self.view.skills]
+        self._set(skills=tuple(kept if info in kept else [*kept, info]))
 
     async def _on_message(self, message: Any) -> None:
         if "ListChanged" in type(getattr(message, "root", message)).__name__:
@@ -399,6 +423,27 @@ class Connection:
         async def work() -> dict[str, Any]:
             result = await self.client.get_prompt(name, arguments)
             return {"messages": tuple((m.role, convert.block(m.content)) for m in result.messages)}
+
+        await self._fetch(fetch, work, update)
+
+    async def skill_entry(self, fetch: Fetch, uri: str, update: Callable[[Fetch], None]) -> None:
+        """Look up a skill by its address, for the person."""
+
+        async def work() -> dict[str, Any]:
+            self.keep_skill(await skills.one(self.client, uri))
+            return {}
+
+        await self._fetch(fetch, work, update)
+
+    async def skill_file(self, fetch: Fetch, info: SkillInfo, file: SkillFile, update: Callable[[Fetch], None]) -> None:
+        """Read one file of a skill for the person. It is checked like a file for the model."""
+
+        async def work() -> dict[str, Any]:
+            content = await skills.read(self.client, info, file)
+            text = skills.shown(content, limit=len(content))
+            if text is None:
+                return {"content": (ContentBlock("file", data=content, uri=file.uri),)}
+            return {"content": (ContentBlock("text", text=text, uri=file.uri),)}
 
         await self._fetch(fetch, work, update)
 

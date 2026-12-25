@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import forms, render
+from .. import forms, render, render_skills
 from ..types import Answer, Ask
 from . import form
 from .session import pressed, state, view, workspace
@@ -22,6 +22,8 @@ def question(ask: Ask) -> None:
     server = space.server(ask.server)
     if ask.kind == "approval":
         return view(render.approval(ask, server), f"ask-{ask.id}")
+    if ask.kind == "skill":
+        return view(render_skills.approval(ask, server), f"ask-{ask.id}")
     if ask.kind in {"url", "sign_in"}:
         return view(render.visit(ask, server), f"ask-{ask.id}")
     with st.container(key=f"asked-{ask.id}"):

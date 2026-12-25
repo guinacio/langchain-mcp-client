@@ -20,12 +20,14 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
-from . import agent, models
+from . import agent, models, skills
 from .asks import Asks
 from .connections import Connection, Running, explain
 from .loop import Loop
 from .runs import Run, closed_history
 from .security import Refused, Rules, check_command, check_url, fingerprint, kind_of, must_ask, redact, token_auth
+from .skill_tools import NAMES as SKILL_TOOLS
+from .skill_tools import Shelf, SkillTools
 from .types import (
     Answer,
     Ask,
@@ -38,6 +40,7 @@ from .types import (
     RunFinished,
     Server,
     ServerView,
+    SkillInfo,
     StdioServer,
     ToolCall,
     ToolCallChanged,
@@ -84,6 +87,7 @@ class Workspace:
         self._call_tasks: dict[str, asyncio.Task[Any]] = {}
         self._fetches: dict[str, Fetch] = {}
         self._hidden: set[str] = set()  # every key and token of this session, also of removed servers
+        self.shelf = Shelf()  # what the person decided about skills
 
     def _changed(self, *_: object) -> None:
         self.version += 1
@@ -216,6 +220,7 @@ class Workspace:
 
     async def _end(self, name: str) -> None:
         connection = self._connections.pop(name, None)
+        self.shelf.forget(name)  # a later server with this name is another server
         if connection:
             await connection.close()
             self._idle[name] = replace(connection.view, status="closed", error=None)
@@ -322,6 +327,43 @@ class Workspace:
         self._spawn(fetch.id, start(connection, fetch, lambda f: self._save(self._fetches, f)))
         return fetch.id
 
+    # Skills ---------------------------------------------------------------------------------------------------
+
+    def skill(self, server: str, uri: str) -> SkillInfo | None:
+        view = self.server(server)
+        return next((info for info in view.skills if info.uri == uri), None) if view else None
+
+    def offered_skills(self) -> list[tuple[str, SkillInfo]]:
+        """The skills that the model is told about with the next question."""
+        return SkillTools(lambda: self._connections, self.shelf).offered
+
+    def set_skill(self, server: str, uri: str, on: bool) -> None:
+        """Whether the model may use this skill. Off also ends what was allowed and loaded."""
+
+        async def work() -> None:
+            key = (server, uri)
+            if on:
+                self.shelf.off.discard(key)
+            else:
+                self.shelf.off.add(key)
+                self.shelf.allowed.pop(key, None)
+                self.shelf.held.pop(key, None)
+            self._changed()
+
+        self._loop.call(work())
+
+    def find_skill(self, server: str, uri: str) -> str:
+        """Ask the server for a skill by its address. When it has one, it joins the list."""
+        return self._fetch(server, uri, lambda c, f, save: c.skill_entry(f, uri, save))
+
+    def read_skill_file(self, server: str, uri: str, path: str) -> str:
+        """Read one file of a skill for the person. This does not give it to the model."""
+        info = self.skill(server, uri)
+        file = skills.resolve(info, path) if info else None
+        if info is None or file is None:
+            raise Refused("The server does not list this file any more.")
+        return self._fetch(server, f"{uri} {file.path}", lambda c, f, save: c.skill_file(f, info, file, save))
+
     def answer(self, answer: Answer) -> bool:
         async def work() -> bool:
             return self._asks.answer(answer)
@@ -378,8 +420,10 @@ class Workspace:
                 self._calls[event.call.id] = event.call
             self._changed()
 
-        offered = agent.offer([self._connections[n] for n in self._order if n in self._connections])
-        trace = agent.Trace(run, offered, self._asks, lambda: self.policy, changed)
+        tools = SkillTools(lambda: self._connections, self.shelf)
+        taken = SKILL_TOOLS if tools.offered else frozenset()
+        offered = agent.offer([self._connections[n] for n in self._order if n in self._connections], taken)
+        trace = agent.Trace(run, offered, self._asks, lambda: self.policy, changed, tools)
         new: list[BaseMessage] = []
         end: RunFinished | RunFailed = RunFinished()
         try:
@@ -418,6 +462,7 @@ class Workspace:
                 await asyncio.wait({self._turn}, timeout=10)
             self._runs.clear()
             self._history.clear()
+            self.shelf.new_chat()  # the model no longer has the skills, so they are asked for again
             self._changed()
 
         self._loop.call(work(), timeout=15)
@@ -427,7 +472,13 @@ class Workspace:
         data = {
             "exported_at": datetime.now(UTC),
             "servers": [
-                {"server": v.server, "status": v.status, "protocol": v.protocol, "tools": [t.name for t in v.tools]}
+                {
+                    "server": v.server,
+                    "status": v.status,
+                    "protocol": v.protocol,
+                    "tools": [t.name for t in v.tools],
+                    "skills": [s.uri for s in v.skills],
+                }
                 for v in self.servers()
             ],
             "chat": self.turns(),
