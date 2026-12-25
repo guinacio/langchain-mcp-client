@@ -1,0 +1,66 @@
+[server]
+address = "localhost"
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[runner]
+magicEnabled = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+font = "Plex Sans, system-ui, sans-serif"
+headingFont = "Plex Sans, system-ui, sans-serif"
+codeFont = "Plex Mono, ui-monospace, monospace"
+baseFontSize = 15
+codeFontSize = "12.5px"
+headingFontSizes = ["22px", "18px", "16px", "14px", "14px", "14px"]
+headingFontWeights = 600
+baseRadius = "4px"
+buttonRadius = "4px"
+paddingTop = "0rem"
+paddingBottom = "1.5rem"
+showSidebarBorder = true
+
+[[theme.fontFaces]]
+family = "Plex Sans"
+url = "app/static/plex-sans.woff2"
+weight = "100 700"
+
+[[theme.fontFaces]]
+family = "Plex Mono"
+url = "app/static/plex-mono-400.woff2"
+weight = "400"
+
+[[theme.fontFaces]]
+family = "Plex Mono"
+url = "app/static/plex-mono-500.woff2"
+weight = "500"
+
+[theme.light]
+primaryColor = "#1F4FD8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#14181F"
+borderColor = "#CDD2DA"
+
+[theme.light.sidebar]
+backgroundColor = "#F3F5F8"
+secondaryBackgroundColor = "#FFFFFF"
+
+[theme.dark]
+primaryColor = "#3F6CF0"
+backgroundColor = "#11151B"
+secondaryBackgroundColor = "#0C0F14"
+textColor = "#E3E7ED"
+borderColor = "#39414D"
+
+[theme.dark.sidebar]
+backgroundColor = "#0B0E12"
+secondaryBackgroundColor = "#141920"
+
+[theme.sidebar]
+paddingTop = "0rem"

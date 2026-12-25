@@ -1,0 +1,60 @@
+[server]
+address = "localhost"
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[runner]
+magicEnabled = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+font = "Figtree, system-ui, sans-serif"
+headingFont = "Figtree, system-ui, sans-serif"
+codeFont = "JetBrains Mono, ui-monospace, monospace"
+baseFontSize = 16
+codeFontSize = "13px"
+headingFontWeights = 700
+baseRadius = "12px"
+buttonRadius = "full"
+paddingTop = "1.25rem"
+paddingBottom = "2rem"
+showSidebarBorder = false
+
+[[theme.fontFaces]]
+family = "Figtree"
+url = "app/static/figtree.woff2"
+weight = "300 900"
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/jetbrains-mono.woff2"
+weight = "100 800"
+
+[theme.light]
+primaryColor = "#0E6B57"
+backgroundColor = "#E6EDEC"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#14282A"
+borderColor = "#C6D3D1"
+
+[theme.light.sidebar]
+backgroundColor = "#E6EDEC"
+secondaryBackgroundColor = "#FFFFFF"
+
+[theme.dark]
+primaryColor = "#1C8068"
+backgroundColor = "#0F1718"
+secondaryBackgroundColor = "#233134"
+textColor = "#E4EDEB"
+borderColor = "#3A4B4E"
+
+[theme.dark.sidebar]
+backgroundColor = "#0F1718"
+secondaryBackgroundColor = "#1B2729"
+
+[theme.sidebar]
+paddingTop = "0rem"

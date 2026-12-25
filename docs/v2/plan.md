@@ -358,6 +358,7 @@ A stdio server is a command that runs on the host with the rights of the app. Th
 
 - Tool output, names and descriptions are untrusted. They are shown with `st.text`, `st.code`, `st.json` or `st.dataframe`.
 - Never `unsafe_allow_html`.
+- The design in section 13 draws some of this in our own component. The rules for that are in 13.3.
 - **Ran**: `st.markdown` loaded a remote image from model text. A server could use this to leak data through a model answer. So images in model markdown are turned into plain links.
 - Images from tools are shown from their bytes, after a type and size check. Long output is cut, with a download button.
 - Tool output can also contain instructions for the model. The app cannot prevent that. Approval limits the harm.
@@ -430,11 +431,91 @@ They share the same colors, so only the layout differs.
 | Good | Uses Streamlit's own layout. All servers and their state are always visible. The chat box stays visible in a 1024x768 window. | Chat and call details are visible together. | Shows exactly what happened, in order. |
 | Weak | Details of a call open inside the chat, so long results push the text down. | Needs fixed pane heights. In a 1024x768 window the chat box is below the visible area. | Long sessions become long pages. Large tool forms do not fit at the bottom. |
 
-**Recommendation: A.** It is the easiest to understand on first use and the easiest to maintain. Two ideas can move into it: a side panel with the full call details from B, and "Use in chat" for a manual result from C.
+The owner chose A, with a new design. See section 13.
 
-## 13. Questions for the owner
+Why I recommended A: it is the easiest to understand on first use and the easiest to maintain. Two ideas can move into it: a side panel with the full call details from B, and "Use in chat" for a manual result from C.
 
-1. **Which look?** Recommendation: A, with the two additions above.
+## 13. The design of A
+
+Three directions, each a script with fake data. They keep the structure of A: servers in the sidebar, one page for each job. All three have a side panel with the full details of a call, and "Use in chat" on a manual result.
+
+To run one:
+
+```
+cd docs/v2/design/1
+uvx --from streamlit==1.69.0 streamlit run app.py
+```
+
+Add `?state=empty` to the address to see the first run.
+[`design/review.md`](design/review.md) lists what each review round found.
+
+### 13.1 The directions
+
+| | 1, "Instrument" | 2, "Studio" | 3, "Folio" |
+|---|---|---|---|
+| Type | IBM Plex Sans and Mono | Figtree, JetBrains Mono | Source Serif 4, Instrument Sans, JetBrains Mono |
+| Color | White and cool grey, cobalt. Amber only for approval and warnings. | Sage canvas, evergreen. One color for each server. | Plum and pink. |
+| Density | High | Medium | Low |
+| Surface | Thin lines, 4px corners, no shadows on the page | Raised rounded cards | Solid blocks, no lines around them |
+| Page links | Tabs at the top, with counts | Switcher at the top | In the sidebar |
+| Tool calls in chat | Rows on a shared time axis | One card for each call | A block with the result table in it |
+| Chat | [light](design/1/chat.png), [dark](design/1/chat-dark.png), [small](design/1/chat-small.png) | [light](design/2/chat.png), [dark](design/2/chat-dark.png), [small](design/2/chat-small.png) | [light](design/3/chat.png), [dark](design/3/chat-dark.png), [small](design/3/chat-small.png) |
+| Other pages | [tools](design/1/tools.png), [add server](design/1/add-server.png), [first run](design/1/first-run.png) | [tools](design/2/tools.png), [add server](design/2/add-server.png), [first run](design/2/first-run.png) | [tools](design/3/tools.png), [add server](design/3/add-server.png), [first run](design/3/first-run.png) |
+| Weak | The least warm of the three. | Cards use space. Many servers make the sidebar scroll early. It has the most custom CSS on Streamlit's own layout. | Large text and result tables make a long chat long. The colors are a strong choice that not everyone will like. |
+
+**Recommendation: 1.** Its main element carries information that a tester needs: the order of the calls, how long each one took, and which one waits. It also fits the most tools and servers on a screen. Choose 2 if a friendly first impression matters more than density.
+
+Direction 1 needs one addition to the types in 7.2: a `ModelStep` event with a start time and a duration, so that the time axis can show the model as well as the tools.
+
+### 13.2 How it is built
+
+- Colors, fonts, corners and borders of Streamlit widgets come from `.streamlit/config.toml`, for light and dark separately.
+- Text fields, selects, the chat box, the dialog and form buttons are Streamlit widgets.
+- The sidebar list, the page links, tool calls, approval, tables and the side panel are drawn by one small component, `view()` in [`design/shared/kit.py`](design/shared/kit.py). It uses `st.components.v2`, a public API.
+- Each direction has one CSS file, `style.css`.
+- Fonts and icons are in the folder. Nothing is loaded from another site. `LICENSES.txt` in each folder names the sources. The fonts use the OFL. The icons are Lucide (ISC) and Phosphor (MIT).
+
+### 13.3 Safety of our own component
+
+The component puts HTML in the page. The mock-ups escape every value with `html.escape`, but their data is fixed. In v2:
+
+- Server and model text goes in as text nodes, never as HTML.
+- Only `render.py` may call the component with such text.
+- A test sends HTML and script in each name, description, argument and result, and checks that it is shown as text.
+- Model answers stay in `st.markdown`, with the image rule from section 8.
+
+### 13.4 What depends on Streamlit internals
+
+Our own class names (`.mcp ...`) and the `st-key-...` classes, which Streamlit documents, are not in this list.
+
+**Selectors that name a Streamlit internal: one.**
+
+| Selector | Where | Why | If it breaks |
+|---|---|---|---|
+| `[data-testid="stChatInput"] > div` | 2 | Round, raised chat box | The chat box uses the shape from the theme. |
+
+**Rules on our own keys that assume something about Streamlit's layout.**
+
+| Rule | Where | It assumes | If it breaks |
+|---|---|---|---|
+| `.mcp .brand` negative top margin | 1, 2, 3 | The height of the empty sidebar header | The app name moves up or down. It could be cut off. |
+| `.mcp .top` margin and padding of `5rem` | 1 | The side padding of the main area | The line under the tabs is too short or too long. |
+| `.st-key-v-nav` `position: sticky` | 1, 2 | No scrolling box between the element and the main area | The page links scroll away. |
+| `.st-key-v-nav` negative margin and `calc(100% + 4rem)` | 2 | The top padding from our theme, and an element that may be wider than its column | Cards show at the edges when they scroll under the links. |
+| `.st-key-thread-open`, `.st-key-composer-open` and, in 2, `.mcp .top.beside`: `calc(var(--panel) - N px)` | 1, 2, 3 | The side padding of the main area | The gap between chat and panel changes. |
+| `.st-key-composer`, `.st-key-composer-open` negative bottom margin | 1, 2, 3 | The bottom padding of `st.bottom` | The chat box sits higher, or is cut off. |
+| `.st-key-session` `position: absolute` with a fixed width | 1, 2, 3 | The sidebar content is the positioned parent, and the sidebar has its default width | The two selects move, or no longer line up with the list. |
+| `.st-key-panel` `position: fixed` and `z-index: 100` | 1, 2, 3 | No parent with a transform, and lower layers below 100 | The panel is placed wrong or is covered. |
+| `.st-key-form-actions button p`, `.st-key-dialog-actions button p` | 1, 2, 3 | A button label is a `p` | Labels are less bold. |
+| `.st-key-say-... p` | 3 | Markdown text is a `p` | Answers use the sans font. |
+| `light-dark()` | 1, 2, 3 | Streamlit sets `color-scheme` on the app | Dark mode shows light colors in our parts. This is the worst case. |
+| `--st-background-color` read as a hex value, in `kit.py` | Dialogs in 1, 2, 3 | The format of this theme variable | The dialog text can get the wrong colors, or the script stops. |
+
+**On a Streamlit upgrade:** pin the version, run [`design/shoot.py`](design/shoot.py) and compare the screenshots before the pin moves. In v2, two of these should go away: pass the theme type from Python with `st.context.theme.type` in place of the last two rows, and keep all spacing numbers as variables at the top of `style.css`.
+
+## 14. Questions for the owner
+
+1. **Which design direction?** Recommendation: 1, "Instrument".
 2. **Drop SSE?** Recommendation: yes. It is deprecated, and FastMCP still has an SSE transport if users ask for it later. People with SSE-only servers can use the v1 tag.
 3. **Is the beta `langchain.mcp` acceptable?** Recommendation: yes, one function in one file, with a tested version range. The old adapter is not maintained and does not allow `mcp` 2.
 4. **Will there be a public hosted demo?** Recommendation: not at first. If yes later, only the example server and the scripted model, with stdio off.
