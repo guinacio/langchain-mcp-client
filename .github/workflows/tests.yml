@@ -41,3 +41,23 @@ jobs:
       - run: pipx install uv
       - run: uv sync --locked
       - run: uv run pytest -n 4 -m "not browser"
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx install uv
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest -n 2 -m browser
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait
+      - run: curl --fail --silent --show-error http://localhost:8501/_stcore/health
+      - if: always()
+        run: docker compose logs

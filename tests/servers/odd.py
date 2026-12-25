@@ -1,6 +1,7 @@
 """A server that does unusual things on purpose: for tests only."""
 
 import argparse
+import asyncio
 import os
 
 from fastmcp import Context, FastMCP
@@ -18,7 +19,10 @@ from mcp.types import (
 )
 from starlette.responses import JSONResponse
 
-EVIL = '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>'
+EVIL = (
+    '<img src=x onerror="window.pwned=1"><script>window.pwned=1</script>'
+    "![m](http://leak.example/m.png) [m](javascript:window.pwned=1) :material/key: $x$"
+)
 server = FastMCP("Odd")
 rows = {"deleted": 0}
 
@@ -48,6 +52,29 @@ def evil(text: str = EVIL) -> ToolResult:
 
 
 @server.tool
+def evil_form() -> str:
+    """Has a schema with HTML and Markdown in each text."""
+    return EVIL
+
+
+def _evil_field(kind: dict) -> dict:
+    return {"title": EVIL, "description": EVIL, **kind}
+
+
+EVIL_SCHEMA = {
+    "type": "object",
+    "properties": {
+        EVIL: _evil_field({"type": "string", "default": EVIL}),
+        f"choice {EVIL}": _evil_field({"enum": [EVIL, "b"]}),
+        f"many {EVIL}": _evil_field({"type": "array", "items": {"enum": [EVIL, "b"]}, "default": [EVIL]}),
+        f"number {EVIL}": _evil_field({"type": "integer"}),
+        f"yes {EVIL}": _evil_field({"type": "boolean"}),
+        f"any {EVIL}": _evil_field({}),
+    },
+}
+
+
+@server.tool
 def many_kinds() -> ToolResult:
     """One block of each kind."""
     file = BlobResourceContents(uri="file:///a.bin", mime_type="application/octet-stream", blob="AAEC")
@@ -66,6 +93,15 @@ def crash() -> str:
     """Ends the process in the middle of the call."""
     print("about to crash", file=__import__("sys").stderr, flush=True)
     os._exit(3)
+
+
+@server.tool
+async def slow(ctx: Context, seconds: float = 30) -> str:
+    """Works for a while and reports progress."""
+    for step in range(int(seconds * 10)):
+        await ctx.report_progress(step, seconds * 10, EVIL)
+        await asyncio.sleep(0.1)
+    return "finished"
 
 
 async def _ask(ctx: Context, params) -> InputRequiredResult:
@@ -124,6 +160,7 @@ class Gate:
 
 
 def main() -> None:
+    asyncio.run(server.get_tool("evil_form")).parameters = EVIL_SCHEMA
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int)
     parser.add_argument("--header", default="authorization")
