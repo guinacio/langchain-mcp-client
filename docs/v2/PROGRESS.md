@@ -67,7 +67,7 @@ Each review had its own agent, which ran the app or the code and gave steps for 
 
 | Review | Confirmed | Examples |
 |---|---|---|
-| Security | 21 | A page on another local port could control the app. A line break hid a part of a command in the review. A saved token went to another server after a rename. |
+| Security | 17 | A page on another local port could control the app. A line break hid a part of a command in the review. A saved token went to another server after a rename. |
 | Correctness | 17 | A session hung after a disconnect during an approval. A broken tool call repeated the history. |
 | Reruns and sessions | 10 | A dialog lost its text while a tool ran. Opening the side panel deleted the draft of a question. |
 | Design and text | 22 | Export covered the page switch in narrow windows. Long names ran out of their cards. |

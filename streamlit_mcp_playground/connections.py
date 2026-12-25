@@ -113,24 +113,22 @@ class Connection:
                 await self._wait(client)
         except asyncio.CancelledError:
             if self._given_up is None:
-                self._set(status="closed")
+                self._set(status="closed", log=self._read_log())
                 raise
-            self._set(status="failed", error=self._given_up)
+            self._set(status="failed", error=self._given_up, log=self._read_log())
         except Exception as error:  # any failure to connect ends here, and the person reads why
             needs_sign_in, text = explain(error, self._http_status)
             text = redact(self._given_up or text, [self._secret])
-            self._set(status="needs_sign_in" if needs_sign_in else "failed", error=text)
+            self._set(status="needs_sign_in" if needs_sign_in else "failed", error=text, log=self._read_log())
         else:
             if self._stop.is_set():
-                self._set(status="closed", error=None)
+                self._set(status="closed", error=None, log=self._read_log())
             else:
-                self._set(status="failed", error="The server closed the connection.")
+                self._set(status="failed", error="The server closed the connection.", log=self._read_log())
         finally:
             timer.cancel()
             self._client = None
             self._close_sign_in()
-            if log := self._read_log():
-                self._set(log=log)
             if self._log:
                 self._log.unlink(missing_ok=True)
 

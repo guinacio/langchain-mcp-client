@@ -158,9 +158,8 @@
 
 .mcp .fields dt { font: 400 12.5px/20px var(--mono); color: var(--soft); }
 .mcp .fields dt, .mcp .head h1 code, .mcp .decide header code { overflow-wrap: anywhere; }
-.mcp .decide .fields > div { max-width: 100%; }
-.mcp .decide .fields dt { flex: 0 1 auto; min-width: 60px; }
-.mcp .decide .fields dd { flex: 1 1 auto; min-width: 90px; }
+.mcp .decide .fields > div { max-width: 100%; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
+.mcp .decide .fields :is(dt, dd) { max-width: 100%; }
 .mcp .fields dd { font: 600 13px/20px var(--mono); overflow-wrap: anywhere; }
 
 .st-key-composer { margin-bottom: -26px; filter: drop-shadow(0 2px 5px light-dark(rgb(18 48 48 / 0.08), transparent)); }

@@ -570,6 +570,7 @@ Our own class names (`.mcp ...`) and the `st-key-...` classes, which Streamlit d
 - New: `.st-key-list` is `sticky` and scrolls by itself. It assumes no scrolling box around the columns. If it breaks, the list scrolls away with the page.
 - New: `.st-key-chat-actions` is `fixed` at the top right. It assumes the same as `.st-key-panel`. If it breaks, Export and Clear move or are covered.
 - New: `[class*="st-key-v-turn-"]` has a negative top margin. It assumes the gap of 1 rem between elements. If it breaks, turns are closer or further apart.
+- Changed: the message box and the chat keep one key. The room for the panel comes from `:root:has(.st-key-panel)`, because a key that changes makes a new, empty message box.
 - `connections.py` uses two parts of FastMCP and the MCP library that are not documented: it reads `transport._is_session_dead` and replaces `client.session.validate_tool_result`. Tests cover both.
 
 **On a Streamlit upgrade:** pin the version, run [`design/shoot.py`](design/shoot.py) and compare the screenshots before the pin moves. In v2, two of these should go away: pass the theme type from Python with `st.context.theme.type` in place of the last two rows, and keep all spacing numbers as variables at the top of `style.css`.
