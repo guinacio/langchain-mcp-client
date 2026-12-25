@@ -1,0 +1,224 @@
+"""The LangChain agent for one turn. The only file that uses the beta module `langchain.mcp`."""
+
+from __future__ import annotations
+
+import itertools
+import re
+import warnings
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
+from langchain_core.tools import BaseTool
+from mcp import types as mcp
+
+from .asks import Asks
+from .connections import Connection, Running
+from .runs import Run
+from .security import kind_of, must_ask
+from .types import Ask, AskClosed, AskOpened, ModelStep, ModelStepChanged, Policy, TextDelta, ToolCall, ToolCallChanged
+from .types import ToolInfo as Info
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")  # it says that the module is in beta
+    from langchain.mcp import as_langchain_tool
+
+MAX_STEPS = 60  # model and tool steps in one turn
+MAX_TEXT = 100_000  # characters of one result that the model gets
+_running: ContextVar[Running] = ContextVar("running")
+
+
+@dataclass(frozen=True)
+class Offered:
+    """One tool of one server, and the name under which the model knows it."""
+
+    alias: str
+    connection: Connection
+    info: Info
+
+
+def offer(connections: list[Connection]) -> list[Offered]:
+    """Give each tool a name that is unique and that every provider accepts."""
+    pairs = [(c, t) for c in connections if c.view.status == "ready" for t in c.view.tools]
+    names = [t.name for _, t in pairs]
+    taken: set[str] = set()
+    offered = []
+    for connection, info in pairs:
+        name = info.name if names.count(info.name) == 1 else f"{connection.view.server.name}__{info.name}"
+        name = re.sub(r"[^A-Za-z0-9_-]", "_", name)[:60]
+        if not re.match(r"[A-Za-z_]", name):
+            name = f"t_{name}"[:60]
+        alias, number = name, itertools.count(2)
+        while alias in taken:
+            alias = f"{name}_{next(number)}"
+        taken.add(alias)
+        offered.append(Offered(alias, connection, info))
+    return offered
+
+
+class _Recorder:
+    """Stands in for the MCP client that `as_langchain_tool` calls, so that each call lands in the trace."""
+
+    server_info = None
+
+    def __init__(self, connection: Connection, update: Callable[[ToolCall], None]) -> None:
+        self._connection, self._update = connection, update
+
+    async def __aenter__(self) -> _Recorder:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def call_tool(self, _name: str, _arguments: dict[str, Any], **_: Any) -> mcp.CallToolResult:
+        running = _running.get()
+        result = await self._connection.call(running, self._update)
+        if result is None:
+            return mcp.CallToolResult(content=[_text(running.call.error or "The call failed.")], is_error=True)
+        content = [_for_model(block) for block in result.content]
+        structured = result.structured_content
+        return mcp.CallToolResult(content=content, structured_content=structured, is_error=bool(result.is_error))
+
+
+def _text(text: str) -> mcp.TextContent:
+    return mcp.TextContent(type="text", text=text)
+
+
+def _for_model(block: Any) -> Any:
+    """What the model gets. Links stay text, because a provider could fetch them."""
+    if isinstance(block, mcp.TextContent) and len(block.text) > MAX_TEXT:
+        return _text(block.text[:MAX_TEXT] + f"\n(cut, {len(block.text)} characters in total)")
+    if isinstance(block, mcp.ResourceLink):
+        return _text(f"Link: {block.title or block.name} {block.uri}")
+    if isinstance(block, mcp.AudioContent):
+        return _text(f"(audio of type {block.mime_type}, shown to the person only)")
+    if isinstance(block, mcp.EmbeddedResource):
+        inner = block.resource
+        if isinstance(inner, mcp.TextResourceContents):
+            return _for_model(_text(inner.text))
+        if not (inner.mime_type or "").startswith("image/"):
+            return _text(f"(file {inner.uri} of type {inner.mime_type}, shown to the person only)")
+    return block
+
+
+class Trace(AgentMiddleware):
+    """Records each step, and asks the person before a call when the policy says so."""
+
+    def __init__(self, run: Run, offered: list[Offered], asks: Asks, policy: Callable[[], Policy], changed) -> None:
+        super().__init__()
+        self._run, self._asks, self._policy, self._changed = run, asks, policy, changed
+        self._offered = {o.alias: o for o in offered}
+        self._numbers = itertools.count(1)
+        self.step = ""
+        self.results: dict[str, ToolMessage] = {}
+
+    def add(self, event: Any) -> None:
+        self._run.add(event)
+        self._changed(event)
+
+    def update(self, call: ToolCall) -> None:
+        self.add(ToolCallChanged(call))
+
+    async def awrap_model_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
+        clock = self._run.clock
+        step = ModelStep(f"{self._run.id}-s{next(self._numbers)}", clock.ms, None)
+        self.step = step.id
+        self.add(ModelStepChanged(step))
+        try:
+            return await handler(request)
+        finally:
+            self.add(ModelStepChanged(replace(step, duration_ms=clock.ms - step.offset_ms)))
+
+    async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
+        wanted = request.tool_call
+        found = self._offered.get(wanted["name"])
+        call = ToolCall(
+            id=f"{self._run.id}-c{next(self._numbers)}",
+            server=found.connection.view.server.name if found else "",
+            tool=found.info.name if found else wanted["name"],
+            arguments=dict(wanted["args"]),
+            caller="model",
+            status="running",
+            started_at=datetime.now(UTC),
+            kind=kind_of(found.info) if found else "unmarked",
+            offset_ms=self._run.clock.ms,
+        )
+        if found is None:
+            text = "There is no tool with this name."
+            self.update(replace(call, status="error", error=text, duration_ms=0))
+            return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
+        if must_ask(found.info, self._policy()):
+            allowed = await self._ask(replace(call, status="waiting"), found.info)
+            if not allowed:
+                text = "The person declined this call. Do not try it again unless they ask."
+                return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
+            call = replace(call, asked=True)
+        token = _running.set(Running(call, turn_clock=self._run.clock))
+        try:
+            return self._keep(await handler(request))
+        finally:
+            _running.reset(token)
+
+    async def _ask(self, call: ToolCall, info: Info) -> bool:
+        ask = Ask(self._asks.new_id(), "approval", call.server, call.id, "", arguments=call.arguments, tool=info)
+        self.update(call)
+        self.add(AskOpened(ask))
+        try:
+            with self._run.clock.paused():
+                answer = await self._asks.ask(ask)
+        except BaseException:
+            self.update(replace(call, status="cancelled", duration_ms=0))
+            raise
+        finally:
+            self.add(AskClosed(ask.id))
+        if answer.action != "accept":
+            self.update(replace(call, status="declined", asked=True, duration_ms=0))
+        return answer.action == "accept"
+
+    def _keep(self, message: Any) -> Any:
+        if isinstance(message, ToolMessage):
+            self.results[message.tool_call_id] = message
+        return message
+
+
+async def _tools(offered: list[Offered], update: Callable[[ToolCall], None]) -> list[BaseTool]:
+    tools = []
+    for item in offered:
+        raw = mcp.Tool(name=item.info.name, description=item.info.description, input_schema=item.info.input_schema)
+        tool = await as_langchain_tool(raw, _Recorder(item.connection, update))  # type: ignore[arg-type]
+        tools.append(tool.model_copy(update={"name": item.alias}))
+    return tools
+
+
+async def answer(
+    model: BaseChatModel, trace: Trace, offered: list[Offered], messages: list[BaseMessage], new: list[BaseMessage]
+) -> None:
+    """Run one turn. Finished messages are added to `new` as they arrive, so they survive a stop or a failure."""
+    agent = create_agent(model, await _tools(offered, trace.update), middleware=[trace])
+    streamed: set[str] = set()
+    last: AIMessage | None = None
+    stream = agent.astream(
+        {"messages": messages}, stream_mode=["messages", "updates"], config={"recursion_limit": MAX_STEPS}
+    )
+    async for mode, data in stream:
+        if mode == "messages":
+            chunk = data[0]
+            if isinstance(chunk, AIMessageChunk) and (text := chunk.text):
+                streamed.add(trace.step)
+                trace.add(TextDelta(trace.step, text))
+            continue
+        for update in data.values():
+            for message in (update or {}).get("messages", []) if isinstance(update, dict) else []:
+                new.append(message)
+                if isinstance(message, AIMessage):
+                    last = message
+                    if message.text and trace.step not in streamed:  # a model that does not stream
+                        trace.add(TextDelta(trace.step, message.text))
+    if last is not None and last.invalid_tool_calls and not last.tool_calls:
+        raise ValueError("The model sent a tool call that is not valid JSON.")

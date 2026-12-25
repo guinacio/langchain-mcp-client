@@ -1,0 +1,413 @@
+"""One owner task for each server. It opens the client, waits, and closes the client.
+
+Pages never touch this. They read `Connection.view` and send commands through the workspace.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import os
+import tempfile
+import time
+from collections.abc import Callable
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import httpx2
+from fastmcp import Client
+from fastmcp.client.elicitation import ElicitResult
+from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
+from mcp import MCPError
+from mcp import types as mcp
+
+from . import convert
+from .asks import Asks
+from .clock import Clock
+from .oauth import SignIn
+from .security import Refused, Rules, check_url, client_factory, environment, redact, token_auth
+from .types import Ask, Fetch, ServerView, StdioServer, ToolCall
+
+CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
+CALL_LIMIT = 300.0
+LOG_SHOWN = 4000
+MAX_EVENT = 32 * 1024 * 1024
+
+Update = Callable[[ToolCall], None]
+
+
+@dataclass
+class Running:
+    """A call in progress. The clock stops while the server waits for an answer from the person."""
+
+    call: ToolCall
+    clock: Clock = field(default_factory=Clock)
+    turn_clock: Clock | None = None
+
+
+_current: ContextVar[Running | None] = ContextVar("current_call", default=None)
+
+
+class Connection:
+    def __init__(
+        self,
+        view: ServerView,
+        *,
+        rules: Rules,
+        asks: Asks,
+        on_change: Callable[[], None],
+        secret: str | None = None,
+        limit: float = CONNECT_LIMIT,
+    ) -> None:
+        self.view = view
+        self._rules, self._asks, self._on_change, self._secret, self._limit = rules, asks, on_change, secret, limit
+        self._client: Client[Any] | None = None
+        self._stop = asyncio.Event()
+        self._clock = Clock()
+        self._running: dict[str, Running] = {}
+        self._ids = itertools.count(1)
+        self._log: Path | None = None
+        self._sign_in: asyncio.Task[None] | None = None
+        self._given_up: str | None = None
+        self._refresh = asyncio.Event()
+        self._http_status = 200  # the last one. The library does not pass it on with an error.
+        self._task = asyncio.create_task(self._own())
+
+    @property
+    def client(self) -> Client[Any]:
+        if self._client is None:
+            raise Refused(f"{self.view.server.name} is not connected.")
+        return self._client
+
+    def _set(self, **changes: Any) -> None:
+        self.view = replace(self.view, **changes)
+        self._on_change()
+
+    # Life of the connection -----------------------------------------------------------------------------------
+
+    async def _own(self) -> None:
+        owner = asyncio.current_task()
+        timer = asyncio.create_task(self._give_up_after(owner))
+        try:
+            client = Client(
+                self._transport(),
+                elicitation_handler=self._on_elicitation,
+                message_handler=self._on_message,
+                client_info=mcp.Implementation(name="mcp-playground", version="2"),
+            )
+            async with client:
+                # The library drops a result that does not match the output schema. This app shows it, and says so.
+                client.session.validate_tool_result = _accept_any
+                lists = await self._lists(client)
+                timer.cancel()
+                self._client = client
+                self._close_sign_in()
+                self._set(status="ready", error=None, protocol=client.protocol_version, log=self._read_log(), **lists)
+                await self._wait(client)
+        except asyncio.CancelledError:
+            if self._given_up is None:
+                self._set(status="closed")
+                raise
+            self._set(status="failed", error=self._given_up)
+        except Exception as error:  # any failure to connect ends here, and the person reads why
+            needs_sign_in, text = explain(error, self._http_status)
+            text = redact(self._given_up or text, [self._secret])
+            self._set(status="needs_sign_in" if needs_sign_in else "failed", error=text)
+        else:
+            if self._stop.is_set():
+                self._set(status="closed", error=None)
+            else:
+                self._set(status="failed", error="The server closed the connection.")
+        finally:
+            timer.cancel()
+            self._client = None
+            self._close_sign_in()
+            if log := self._read_log():
+                self._set(log=log)
+            if self._log:
+                self._log.unlink(missing_ok=True)
+
+    def _transport(self) -> StdioTransport | StreamableHttpTransport:
+        server = self.view.server
+        if isinstance(server, StdioServer):
+            handle, name = tempfile.mkstemp(prefix="mcp-playground-", suffix=".log")
+            os.close(handle)
+            self._log = Path(name)
+            return StdioTransport(
+                server.command,
+                list(server.args),
+                env=environment(server),
+                cwd=server.cwd,
+                keep_alive=False,
+                log_file=self._log,
+            )
+        check_url(server.url)
+        auth = SignIn(server, self._rules, self._show_sign_in) if server.auth == "oauth" else None
+        return StreamableHttpTransport(
+            server.url,
+            auth=auth or token_auth(server, self._secret),
+            httpx_client_factory=client_factory(self._rules, self._note_status),
+            max_sse_event_size=MAX_EVENT,
+        )
+
+    def _note_status(self, status: int) -> None:
+        self._http_status = status
+
+    async def _give_up_after(self, owner: asyncio.Task[None] | None) -> None:
+        await self._clock.reaches(self._limit)
+        self._give_up(f"No answer after {self._limit:.0f} seconds.", owner)
+
+    def _give_up(self, why: str, owner: asyncio.Task[None] | None = None) -> None:
+        self._given_up = why
+        (owner or self._task).cancel()
+
+    async def _wait(self, client: Client[Any]) -> None:
+        """Until the person disconnects, or the server goes away."""
+        while client.is_connected() and not self._lost(client):
+            stop, refresh = asyncio.create_task(self._stop.wait()), asyncio.create_task(self._refresh.wait())
+            try:
+                await asyncio.wait({stop, refresh}, timeout=2, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                stop.cancel()
+                refresh.cancel()
+            if self._stop.is_set():
+                return
+            if self._refresh.is_set():
+                self._refresh.clear()
+                self._set(**await self._lists(client))
+            log = self._read_log()
+            if log != self.view.log:
+                self._set(log=log)
+
+    @staticmethod
+    def _lost(client: Client[Any]) -> bool:
+        """Whether a stdio server has ended. FastMCP has no public way to ask, so a missing check means "no"."""
+        check = getattr(client.transport, "_is_session_dead", None)
+        return bool(check and check())
+
+    async def _lists(self, client: Client[Any]) -> dict[str, Any]:
+        async def items(work: Any, make: Callable[[Any], Any]) -> tuple[Any, ...]:
+            try:
+                return tuple(make(item) for item in await work)
+            except MCPError:  # the server does not have this kind of thing
+                return ()
+
+        can = client.server_capabilities
+        found: dict[str, Any] = {"tools": (), "resources": (), "prompts": ()}
+        if can is None or can.tools is not None:
+            found["tools"] = tuple(convert.tool(raw) for raw in await client.list_tools())
+        if can is None or can.resources is not None:
+            found["resources"] = await items(client.list_resources(), convert.resource)
+            found["resources"] += await items(client.list_resource_templates(), convert.template)
+        if can is None or can.prompts is not None:
+            found["prompts"] = await items(client.list_prompts(), convert.prompt)
+        return found
+
+    async def _on_message(self, message: Any) -> None:
+        if "ListChanged" in type(getattr(message, "root", message)).__name__:
+            self._refresh.set()
+
+    def refresh(self) -> None:
+        self._refresh.set()
+
+    async def close(self) -> None:
+        self._secret = None
+        self._stop.set()
+        if self._client is None:
+            self._task.cancel()
+        await asyncio.wait({self._task}, timeout=10)
+        if not self._task.done():
+            self._task.cancel()
+            await asyncio.wait({self._task}, timeout=5)
+
+    def _read_log(self) -> str:
+        if not self._log or not self._log.exists():
+            return self.view.log
+        with self._log.open("rb") as file:
+            file.seek(0, os.SEEK_END)
+            file.seek(max(0, file.tell() - LOG_SHOWN))
+            return file.read().decode(errors="replace").strip()
+
+    # Questions from the server --------------------------------------------------------------------------------
+
+    async def _show_sign_in(self, url: str) -> None:
+        self._close_sign_in()
+        self._sign_in = asyncio.create_task(self._wait_for_sign_in(url))
+
+    async def _wait_for_sign_in(self, url: str) -> None:
+        name = self.view.server.name
+        before = self.view.status
+        self._set(status="needs_sign_in", error=None)
+        try:
+            with self._clock.paused():
+                # The person opens the page and signs in. The callback ends the wait. An answer means "cancel".
+                await self._asks.ask(
+                    Ask(self._asks.new_id(), "url", name, None, f"{name} asks you to sign in.", url=url)
+                )
+            self._give_up("You cancelled the sign-in.")
+        finally:
+            if self.view.status == "needs_sign_in" and before != "needs_sign_in":
+                self._set(status=before)
+
+    def _close_sign_in(self) -> None:
+        if self._sign_in:
+            self._sign_in.cancel()
+            self._sign_in = None
+
+    async def _on_elicitation(self, message: str, _type: Any, params: Any, _context: Any) -> ElicitResult[Any]:
+        # On a modern connection this runs inside the call. On a legacy one it runs in the receive loop, so the call
+        # is known only when there is exactly one.
+        running = _current.get()
+        if running is None and len(self._running) == 1:
+            running = next(iter(self._running.values()))
+        form = isinstance(params, mcp.ElicitRequestFormParams)
+        ask = Ask(
+            id=self._asks.new_id(),
+            kind="form" if form else "url",
+            server=self.view.server.name,
+            call_id=running.call.id if running else None,
+            message=message,
+            schema=params.requested_schema if form else None,
+            url=None if form else check_url(str(params.url)),
+        )
+        clocks = [r.clock for r in ([running] if running else self._running.values())]
+        clocks += [running.turn_clock] if running and running.turn_clock else []
+        answer = await _with_paused(clocks, self._asks.ask(ask))
+        return ElicitResult(action=answer.action, content=answer.content if form else None)
+
+    # Commands -------------------------------------------------------------------------------------------------
+
+    async def call(self, running: Running, update: Update, limit: float = CALL_LIMIT) -> mcp.CallToolResult | None:
+        """Run one tool. `update` gets every state of the call. Returns None when the call itself failed."""
+        client = self.client
+        running.clock = Clock()
+
+        def change(**changes: Any) -> None:
+            running.call = replace(running.call, **changes)
+            update(running.call)
+
+        async def on_progress(done: float, total: float | None, message: str | None) -> None:
+            share = f"{done / total:.0%}" if total else f"{done:g}"
+            change(progress=f"{share} {message or ''}".strip())
+
+        token = _current.set(running)
+        self._running[running.call.id] = running
+        change(status="running")
+        name, arguments = running.call.tool, running.call.arguments
+        try:
+            work = client.call_tool_mcp(name, arguments, progress_handler=on_progress)
+            result = await running.clock.run(work, limit)
+        except asyncio.CancelledError:
+            change(status="cancelled", duration_ms=running.clock.ms, progress=None)
+            raise
+        except TimeoutError:
+            text = f"No result after {limit:.0f} seconds. It may still be running on the server."
+            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            return None
+        except Exception as error:  # the person reads why, and the model gets the same text
+            text = redact(explain(error, self._http_status)[1], [self._secret])
+            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            return None
+        finally:
+            _current.reset(token)
+            self._running.pop(running.call.id, None)
+        change(progress=None, duration_ms=running.clock.ms, **self._outcome(name, result))
+        return result
+
+    def _outcome(self, name: str, result: mcp.CallToolResult) -> dict[str, Any]:
+        content = convert.blocks(result.content)
+        if result.is_error:
+            text = "\n".join(b.text for b in content if b.kind == "text") or "The tool reported an error without text."
+            return {"status": "error", "error": text, "content": content, "structured": result.structured_content}
+        found: dict[str, Any] = {"status": "done", "content": content, "structured": result.structured_content}
+        schema = next((t.output_schema for t in self.view.tools if t.name == name), None)
+        if schema:
+            errors = convert.schema_errors(result.structured_content, schema)
+            found |= {"schema_ok": None if errors is None else not errors, "schema_error": "\n".join(errors or [])}
+        return found
+
+    async def read(self, fetch: Fetch, uri: str, update: Callable[[Fetch], None]) -> None:
+        async def work() -> dict[str, Any]:
+            return {"content": tuple(convert.contents(raw) for raw in await self.client.read_resource(uri))}
+
+        await self._fetch(fetch, work, update)
+
+    async def prompt(self, fetch: Fetch, name: str, arguments: dict[str, str], update: Callable[[Fetch], None]) -> None:
+        async def work() -> dict[str, Any]:
+            result = await self.client.get_prompt(name, arguments)
+            return {"messages": tuple((m.role, convert.block(m.content)) for m in result.messages)}
+
+        await self._fetch(fetch, work, update)
+
+    async def _fetch(self, fetch: Fetch, work: Callable[[], Any], update: Callable[[Fetch], None]) -> None:
+        started = time.monotonic()
+        try:
+            found = await self._clock_for_fetch(work)
+            fetch = replace(fetch, status="done", **found)
+        except TimeoutError:
+            fetch = replace(fetch, status="error", error=f"No answer after {CALL_LIMIT:.0f} seconds.")
+        except Exception as error:
+            fetch = replace(fetch, status="error", error=redact(explain(error, self._http_status)[1], [self._secret]))
+        update(replace(fetch, duration_ms=round((time.monotonic() - started) * 1000)))
+
+    async def _clock_for_fetch(self, work: Callable[[], Any]) -> dict[str, Any]:
+        return await Clock().run(work(), CALL_LIMIT)
+
+
+async def _with_paused(clocks: list[Clock], work: Any) -> Any:
+    if not clocks:
+        return await work
+    with clocks[0].paused():
+        return await _with_paused(clocks[1:], work)
+
+
+async def _accept_any(name: str, result: Any) -> None:
+    """Takes the place of the check in the library. See `convert.schema_errors` for the check of this app."""
+
+
+def explain(error: BaseException, http_status: int = 200) -> tuple[bool, str]:
+    """Whether the server wants a sign-in, and a text for the person."""
+    chain = list(_causes(error))
+    for cause in chain:
+        if isinstance(cause, httpx2.HTTPStatusError):
+            return _http(cause.response.status_code)
+    for cause in chain:
+        if isinstance(cause, Refused):
+            return False, str(cause)
+        if isinstance(cause, MCPError):
+            if http_status >= 400 and cause.code == mcp.INTERNAL_ERROR:
+                return _http(http_status)
+            return False, cause.message or f"The server sent error {cause.code}."
+        if isinstance(cause, FileNotFoundError):
+            return False, f"The command was not found: {cause.filename or ''}".strip(": ")
+        if isinstance(cause, PermissionError):
+            return False, f"The command cannot be run: {cause.filename or ''}".strip(": ")
+        if isinstance(cause, httpx2.TimeoutException | TimeoutError):
+            return False, "The server did not answer in time."
+        if isinstance(cause, httpx2.ConnectError):
+            return False, f"The server could not be reached. {cause}".strip()
+        if isinstance(cause, httpx2.HTTPError):
+            return False, f"The connection failed: {type(cause).__name__}."
+    last = chain[0]
+    return False, f"{type(last).__name__}: {last}" if str(last) else type(last).__name__
+
+
+def _http(status: int) -> tuple[bool, str]:
+    if status == 401:
+        return True, "The server asks for a sign-in or a token."
+    if status == 403:
+        return True, "The server refused access (HTTP 403)."
+    return False, f"The server answered with HTTP {status}."
+
+
+def _causes(error: BaseException | None, depth: int = 0):
+    """The error, what caused it, and what is inside a group."""
+    if error is None or depth > 12:
+        return
+    yield error
+    if isinstance(error, BaseExceptionGroup):
+        for inner in error.exceptions:
+            yield from _causes(inner, depth + 1)
+    yield from _causes(error.__cause__ or error.__context__, depth + 1)

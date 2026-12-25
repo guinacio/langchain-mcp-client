@@ -1,0 +1,311 @@
+"""The rules for commands, URLs, secrets and approval. See docs/v2/plan.md, section 8.
+
+Pages explain these rules to the person. This module enforces them, so a mistake in a page cannot skip one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import shlex
+import socket
+import sys
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx2
+
+from .types import HttpServer, Policy, StdioServer, ToolInfo, ToolKind
+
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+class Refused(Exception):
+    """A rule does not allow this. The text is written for the person who uses the app."""
+
+
+# Who can reach the app ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What this copy of the app may do. A shared copy is one that other computers can reach."""
+
+    shared: bool = True
+    allow_stdio: bool = False
+    allow_env_keys: bool = False
+    allow_private: bool = False
+
+    @classmethod
+    def read(cls, address: str | None, hosts: Iterable[str], env: Mapping[str, str] = os.environ) -> Rules:
+        """Local means: listens on loopback, and answers only to loopback names."""
+        hosts = list(hosts)
+        shared = not (is_loopback_name(address) and hosts and all(is_loopback_name(h) for h in hosts))
+        return cls(
+            shared=shared,
+            allow_stdio=not shared or _on(env, "MCP_PLAYGROUND_ALLOW_STDIO"),
+            allow_env_keys=not shared or _on(env, "MCP_PLAYGROUND_ALLOW_ENV_KEYS"),
+            allow_private=_on(env, "MCP_PLAYGROUND_ALLOW_PRIVATE_URLS"),
+        )
+
+
+def _on(env: Mapping[str, str], name: str) -> bool:
+    return env.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def is_loopback_name(name: str | None) -> bool:
+    name = (name or "").strip().strip("[]").lower()
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+# Commands -----------------------------------------------------------------------------------------------------
+
+
+def split_args(text: str, windows: bool = sys.platform == "win32") -> tuple[str, ...]:
+    """Split a line of arguments. No shell runs, so $NAME, * and | have no meaning."""
+    try:
+        if not windows:
+            return tuple(shlex.split(text))
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=False)
+        lexer.whitespace_split, lexer.escape, lexer.commenters = True, "", ""  # a backslash is part of a path
+        return tuple(lexer)
+    except ValueError as error:
+        raise Refused("The arguments have a quote that is not closed.") from error
+
+
+def command_line(server: StdioServer) -> str:
+    """The exact command, with quotes where an argument has spaces or special characters."""
+    return shlex.join([server.command, *server.args])
+
+
+def fingerprint(server: StdioServer) -> str:
+    """Changes when the command, an argument, the folder or a variable name changes."""
+    parts = [server.command, list(server.args), sorted(server.env_names), server.cwd]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def check_command(server: StdioServer, rules: Rules, confirmed: set[str]) -> None:
+    if not rules.allow_stdio:
+        raise Refused("Commands are off, because other computers can reach this app.")
+    if not server.command.strip():
+        raise Refused("Enter a command.")
+    if any("\0" in part for part in (server.command, *server.args, server.cwd or "")):
+        raise Refused("The command contains a character that is not allowed.")
+    for name in server.env_names:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise Refused(f"{name!r} is not a variable name. Enter names only, not values.")
+    if server.cwd and not os.path.isdir(server.cwd):
+        raise Refused("That folder does not exist.")
+    if fingerprint(server) not in confirmed:
+        raise Refused("This command has not been confirmed.")
+
+
+def environment(server: StdioServer, env: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """Only the variables the person named. FastMCP adds a short list of basics, such as PATH."""
+    missing = [name for name in server.env_names if name not in env]
+    if missing:
+        raise Refused(f"Not set where the app runs: {', '.join(missing)}. Set it and start the app again.")
+    return {name: env[name] for name in server.env_names}
+
+
+# URLs ---------------------------------------------------------------------------------------------------------
+
+# Addresses where cloud providers answer with credentials. Most are link-local, these are not.
+_METADATA = {ipaddress.ip_address(a) for a in ("100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254")}
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def check_url(url: str) -> str:
+    """The parts of the rule that need no lookup."""
+    url = url.strip()
+    try:
+        parts = urlsplit(url)
+        host, _ = parts.hostname, parts.port
+    except ValueError as error:
+        raise Refused("This is not a valid address.") from error
+    if parts.scheme not in {"http", "https"}:
+        raise Refused("The address must start with https:// or http://.")
+    if not host or re.search(r"[\s\\\x00-\x1f]", url):
+        raise Refused("This is not a valid address.")
+    if parts.username is not None or parts.password is not None:
+        raise Refused("Do not put a user name or password in the address.")
+    return url
+
+
+def _inner(ip: IPAddress) -> IPAddress:
+    """The IPv4 address inside an IPv6 one, for the forms that carry one."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return ip.ipv4_mapped
+        if ip.sixtofour:
+            return ip.sixtofour
+        if ip.teredo:
+            return ip.teredo[1]
+        if ip in _NAT64:
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip
+
+
+def check_address(address: str, scheme: str, rules: Rules) -> None:
+    ip = _inner(ipaddress.ip_address(address))
+    if ip.is_loopback:
+        if rules.shared:
+            raise Refused("This address points to the computer that runs the app. A shared copy does not allow that.")
+        return
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip in _METADATA:
+        raise Refused("This address is never allowed. It is link-local, or a cloud provider uses it for credentials.")
+    if not ip.is_global or ip.is_reserved:
+        if not rules.allow_private:
+            raise Refused(
+                "This address is on a private network. "
+                "The person who runs the app can allow that with MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1."
+            )
+        return
+    if scheme != "https":
+        raise Refused("Use https:// for a server on the internet.")
+
+
+async def resolve(host: str, port: int) -> list[str]:
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as error:
+        raise httpx2.ConnectError(f"The name {host} was not found.") from error
+    return list(dict.fromkeys(str(entry[4][0]) for entry in found))
+
+
+class GuardedTransport(httpx2.AsyncBaseTransport):
+    """Checks each request, then connects to the address that was checked.
+
+    Every request goes through here, also redirects and OAuth discovery. The name is looked up once, so it
+    cannot point to another address between the check and the connection. TLS still checks the original name.
+    Proxy settings from the environment are not used, because a proxy would look the name up again.
+    """
+
+    def __init__(self, rules: Rules, on_status: Callable[[int], None] | None = None) -> None:
+        self._rules, self._on_status = rules, on_status
+        # One pool for each origin. A shared pool could reuse a TLS connection that was checked for another name.
+        self._pools: dict[tuple[str, str, int], httpx2.AsyncHTTPTransport] = {}
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        url = request.url
+        check_url(str(url))
+        port = url.port or (443 if url.scheme == "https" else 80)
+        addresses = await resolve(url.host, port)
+        for address in addresses:
+            check_address(address, url.scheme, self._rules)
+        key = (url.scheme, url.host, port)
+        pool = self._pools.setdefault(key, httpx2.AsyncHTTPTransport())
+        failed: httpx2.ConnectError | httpx2.ConnectTimeout | None = None
+        for address in addresses:
+            pinned = httpx2.Request(
+                request.method,
+                url.copy_with(host=address.partition("%")[0]),
+                headers=request.headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": url.host},
+            )
+            try:
+                response = await pool.handle_async_request(pinned)
+            except (httpx2.ConnectError, httpx2.ConnectTimeout) as error:
+                failed = error  # nothing was sent, so the next address is safe to try
+                continue
+            if self._on_status:
+                self._on_status(response.status_code)
+            return response
+        raise failed or httpx2.ConnectError("The name has no address.")
+
+    async def aclose(self) -> None:
+        for pool in self._pools.values():
+            await pool.aclose()
+
+
+def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None):
+    """What FastMCP calls to make its HTTP client, for the server and for OAuth."""
+
+    def factory(headers=None, timeout=None, auth=None, **_: Any) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(
+            transport=GuardedTransport(rules, on_status),
+            headers=headers,
+            auth=auth,
+            timeout=timeout or httpx2.Timeout(30.0, read=None),
+            follow_redirects=False,
+        )
+
+    return factory
+
+
+class TokenAuth(httpx2.Auth):
+    """Adds the token of a server, and only to requests for the origin of that server."""
+
+    def __init__(self, url: str, header: str, value: str) -> None:
+        self._origin, self._header, self._value = _origin(httpx2.URL(url)), header, value
+
+    async def async_auth_flow(self, request: httpx2.Request) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        if _origin(request.url) == self._origin:
+            request.headers[self._header] = self._value
+        yield request
+
+
+def _origin(url: httpx2.URL) -> tuple[str, str, int]:
+    return url.scheme, url.host, url.port or (443 if url.scheme == "https" else 80)
+
+
+def token_auth(server: HttpServer, secret: str | None) -> TokenAuth | None:
+    if server.auth not in {"bearer", "header"}:
+        return None
+    if not secret:
+        raise Refused("Enter the token for this server.")
+    if not secret.isascii() or not secret.isprintable():
+        raise Refused("The token contains a character that cannot be sent.")
+    header = "Authorization" if server.auth == "bearer" else (server.header_name or "").strip()
+    if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", header):
+        raise Refused("Enter the name of the header.")
+    if header.lower() in {"host", "content-length", "transfer-encoding", "connection"} or header.lower().startswith(
+        "mcp-"
+    ):
+        raise Refused("That header is set by the app itself.")
+    return TokenAuth(server.url, header, f"Bearer {secret}" if server.auth == "bearer" else secret)
+
+
+# Secrets ------------------------------------------------------------------------------------------------------
+
+
+def redact(text: str, secrets: Iterable[str | None]) -> str:
+    """Remove known secrets from a text before it is shown."""
+    for secret in sorted({s for s in secrets if s and len(s) >= 4}, key=len, reverse=True):
+        text = text.replace(secret, "(hidden)")
+    return text
+
+
+# Approval -----------------------------------------------------------------------------------------------------
+
+
+def kind_of(tool: ToolInfo) -> ToolKind:
+    """What the server says about the tool. The server can be wrong, or lie."""
+    if tool.destructive and not tool.read_only:
+        return "destroy"
+    if tool.read_only and not tool.destructive:
+        return "read"
+    if tool.read_only is None and tool.destructive is None:
+        return "unmarked"
+    return "write"
+
+
+def must_ask(tool: ToolInfo, policy: Policy, caller: str = "model") -> bool:
+    """Whether a person must allow this call first."""
+    if caller == "person":
+        return kind_of(tool) == "destroy"
+    if policy == "never":
+        return False
+    return policy != "unless_read_only" or kind_of(tool) != "read"
