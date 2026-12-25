@@ -59,6 +59,8 @@ What the plan did not say, or what changed.
 | The page does not draw again by itself while a dialog is open. | It took the focus and the text from the field. |
 | **Edit as form** stays in JSON when a value does not fit the form. | It dropped what the person had written. |
 | `ui/view.py` puts back an empty state when Streamlit has a click but lost the element. | A click in the middle of a run ended in an error page. This uses public functions, but it depends on how Streamlit keeps its state. A browser test covers it. |
+| Buttons go through `pressed()` in `ui/session.py`, not `if st.button(...)`. | When another click stopped the run, the first click did nothing. It happened under load, also in the workflow. |
+| A watchdog in `view.js` asks for a new run when the marks of the repeating part stop. | Streamlit can lose the timer of a fragment when a click arrives at a bad moment. The page then stood still, and the session would have ended. |
 
 ## Reviews
 

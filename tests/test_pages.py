@@ -247,9 +247,8 @@ def test_text_from_a_server_is_never_a_tag_an_attribute_name_or_markdown(page):
     page.run(goto="tools", tool=(name, "ask_name"))
     look_ = [n for tree in [*seen, *page.trees.values()] for n in walk(tree)]
     assert any(EVIL in child for node in look_ for child in node.children if isinstance(child, str))
-    allowed = {"class", "title", "role", "act", "size", "src", "href", "alt", "focus", "follow", "name", "disabled"} | {
-        "beat"
-    }
+    allowed = {"class", "title", "role", "act", "size", "src", "href", "alt", "focus", "follow", "name", "disabled"}
+    allowed.add("beat")  # two numbers from `heart`
     for node in look_:
         assert node.tag.isalnum()
         assert all(key in allowed or key.startswith("aria-") for key in node.attributes)
