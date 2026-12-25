@@ -564,6 +564,14 @@ Our own class names (`.mcp ...`) and the `st-key-...` classes, which Streamlit d
 | `light-dark()` | 1, 2, 3, 4 | Streamlit sets `color-scheme` on the app | Dark mode shows light colors in our parts. This is the worst case. |
 | `--st-background-color` read as a hex value, in `kit.py` | Dialogs in 1, 2, 3, 4 | The format of this theme variable | The dialog text can get the wrong colors, or the script stops. |
 
+**In the built app** (`streamlit_mcp_playground/assets/style.css`) no selector names a Streamlit internal. Compared with design 4:
+
+- The two worst rows are gone: `style.css` gets the theme type from `st.context.theme.type`, and nothing reads `--st-background-color`.
+- New: `.st-key-list` is `sticky` and scrolls by itself. It assumes no scrolling box around the columns. If it breaks, the list scrolls away with the page.
+- New: `.st-key-chat-actions` is `fixed` at the top right. It assumes the same as `.st-key-panel`. If it breaks, Export and Clear move or are covered.
+- New: `[class*="st-key-v-turn-"]` has a negative top margin. It assumes the gap of 1 rem between elements. If it breaks, turns are closer or further apart.
+- `connections.py` uses two parts of FastMCP and the MCP library that are not documented: it reads `transport._is_session_dead` and replaces `client.session.validate_tool_result`. Tests cover both.
+
 **On a Streamlit upgrade:** pin the version, run [`design/shoot.py`](design/shoot.py) and compare the screenshots before the pin moves. In v2, two of these should go away: pass the theme type from Python with `st.context.theme.type` in place of the last two rows, and keep all spacing numbers as variables at the top of `style.css`.
 
 ## 14. Questions for the owner
