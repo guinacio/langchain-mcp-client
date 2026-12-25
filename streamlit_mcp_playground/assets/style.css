@@ -1,0 +1,364 @@
+/* The look of the app. It comes from docs/v2/design/4.
+   No selector here names a Streamlit class or test id. The st-key-... classes come from our own keys.
+   Layout assumptions are listed in docs/v2/plan.md, section 13.4. */
+:root {
+  --ink: light-dark(#14282a, #e4edeb);
+  --soft: light-dark(#4d6365, #9fb1b0);
+  --canvas: light-dark(#e6edec, #0f1718);
+  --card: light-dark(#ffffff, #1b2729);
+  --well: light-dark(#f1f5f4, #243235);
+  --line: light-dark(#e1e9e7, #2b3a3d);
+  --edge: light-dark(#c6d3d1, #3a4b4e);
+  --green: light-dark(#0e6b57, #7fd6bd);
+  --green-solid: light-dark(#0e6b57, #1c8068);
+  --green-fill: light-dark(#dcefe8, #1d3d37);
+  --gold: light-dark(#7a4e00, #f5cd7c);
+  --gold-fill: light-dark(#fdeec9, #40331a);
+  --gold-row: light-dark(#fff8e6, #2a2719);
+  --gold-bar: light-dark(#dfa62c, #d3a03a);
+  --bad: light-dark(#a8281f, #ffa69d);
+  --shadow: 0 1px 2px light-dark(rgb(18 48 48 / 0.10), transparent), 0 3px 10px light-dark(rgb(18 48 48 / 0.05), transparent), inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 0.06));
+  --lift: 0 2px 4px light-dark(rgb(18 48 48 / 0.07), rgb(0 0 0 / 0.3)), 0 10px 28px light-dark(rgb(18 48 48 / 0.12), rgb(0 0 0 / 0.35)), inset 0 1px 0 light-dark(transparent, rgb(255 255 255 / 0.08));
+  --dim: light-dark(rgb(20 40 42 / 0.28), rgb(0 0 0 / 0.55));
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --r: 12px;          /* cards */
+  --r-in: 8px;        /* things inside cards */
+  --side-pad: 5rem;   /* Streamlit's side padding of the main area */
+  --gap: 12px;        /* panel to window edge */
+  --panel: 400px;
+}
+
+/* Reset for our own HTML */
+.mcp { color: var(--ink); font-size: 14px; line-height: 20px; }
+.mcp * { box-sizing: border-box; }
+.mcp :is(h1, h2, h3, p, ul, dl, dd, pre) { margin: 0; padding: 0; font: inherit; letter-spacing: 0; }
+.mcp ul { list-style: none; }
+.mcp li { margin: 0; padding: 0; font-size: inherit; }
+.mcp small { font-size: 13px; color: var(--soft); }
+.mcp :is(b, h1, h2, h3) { font-weight: 650; }
+.mcp button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.mcp button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.mcp code { font: 500 12.5px/20px var(--mono); color: inherit; background: none; padding: 0; }
+.mcp .i { display: inline-flex; flex: none; }
+.mcp .i svg { width: 16px; height: 16px; display: block; }
+.mcp [hidden] { display: none; }
+.mcp .quiet { color: var(--soft); }
+
+.mcp :is(.btn, .chip) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; white-space: nowrap; font-weight: 600; }
+.mcp .btn { height: 32px; padding: 0 14px; font-size: 13.5px; background: var(--well); }
+.mcp .btn:hover { background: var(--line); }
+.mcp .btn.primary { background: var(--green-solid); color: #fff; }
+.mcp .btn.primary:hover { filter: brightness(1.12); }
+.mcp .btn.soft { background: var(--green-fill); color: var(--green); }
+.mcp .chip { height: 24px; padding: 0 10px; font-size: 12.5px; background: var(--gold-fill); color: var(--gold); }
+.mcp .chip svg { width: 14px; height: 14px; }
+.mcp .link { color: var(--green); font-weight: 600; }
+.mcp .chosen { display: flex; justify-content: space-between; gap: 8px; width: 224px; font-size: 13px; }
+.mcp .chosen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .link:hover { text-decoration: underline; }
+.mcp .k { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.mcp .k svg { width: 15px; height: 15px; }
+
+.mcp .chip.bad { background: light-dark(#fbe0dd, #4a2522); color: var(--bad); }
+.mcp .chip.plain { background: var(--well); color: var(--ink); }
+.mcp .btn.bad { color: var(--bad); }
+.mcp .k.write { color: var(--gold); }
+.mcp .k.destroy { color: var(--bad); }
+
+/* Each server has one color. Tiles use a pale and a dark tone, time bars a middle one. */
+.mcp .s-0 { --pale: light-dark(#fbe0d2, #4a2b1e); --deep: light-dark(#a13f12, #ffb08c); --mid: light-dark(#dd7746, #e58b60); }
+.mcp .s-1 { --pale: light-dark(#d9e5fb, #22345a); --deep: light-dark(#2355b8, #a5c3ff); --mid: light-dark(#4f82dd, #7fa6f2); }
+.mcp .s-2 { --pale: light-dark(#ebdff7, #3c2a55); --deep: light-dark(#6d3cae, #d0b0ff); --mid: light-dark(#9366cf, #b08be6); }
+.mcp .s-3 { --pale: light-dark(#d3eef0, #17404a); --deep: light-dark(#0f6470, #8fdbe6); --mid: light-dark(#3d9dab, #62bccb); }
+.mcp .s-4 { --pale: light-dark(#fadbe5, #4d2434); --deep: light-dark(#a32a57, #ffadc8); --mid: light-dark(#d55f8a, #e685a8); }
+.mcp .s-5 { --pale: light-dark(#eceac8, #3b3a18); --deep: light-dark(#66600f, #dcd484); --mid: light-dark(#a39a35, #bfb75c); }
+.mcp .s-other { --pale: var(--green-fill); --deep: var(--green); --mid: var(--green-solid); }
+.mcp .tile { position: relative; display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px; background: var(--pale); color: var(--deep); }
+
+/* Sidebar: one card, one row for each server, columns in line */
+.mcp .brand { display: flex; align-items: center; gap: 10px; height: 32px; margin: -46px 0 18px; font-size: 16px; }
+.mcp .brand .i svg { width: 28px; height: 28px; }
+.mcp h2.side { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.mcp h2.side button { display: inline-flex; align-items: center; gap: 5px; color: var(--green); font-weight: 600; }
+.mcp .servers { padding: 4px 10px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .servers li { display: grid; grid-template-columns: 1fr auto 56px; align-items: center; gap: 9px; height: 38px; border-top: 1px solid var(--line); }
+.mcp .servers li:first-child { border-top: 0; }
+.mcp .servers .server { display: grid; grid-template-columns: 24px 1fr; align-items: center; gap: 9px; min-width: 0; height: 100%; }
+.mcp .servers .server:hover b, .mcp .servers .here b { color: var(--green); }
+.mcp .servers b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .servers code { font-size: 12px; font-weight: 400; color: var(--soft); }
+.mcp .servers .n { text-align: right; font-size: 13px; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcp .servers .chip { height: 22px; padding: 0 7px; }
+.mcp .servers .dot { position: absolute; right: -3px; bottom: -3px; width: 10px; height: 10px; border: 2px solid var(--card); border-radius: 50%; background: light-dark(#23a07f, #4cc9a4); }
+.mcp .servers .dot:is(.needs_sign_in, .connecting) { background: var(--gold-bar); }
+.mcp .servers .dot.failed { background: var(--bad); }
+.mcp .servers .dot.closed { background: var(--soft); }
+.mcp .servers li.none { display: flex; color: var(--soft); }
+
+/* Page switch. It stays in view, on a strip that also hides what scrolls beside it. */
+.st-key-v-nav { position: sticky; top: 0; z-index: 50; padding: 12px 0 10px; background: var(--canvas); box-shadow: -1.5rem 0 var(--canvas), 1.5rem 0 var(--canvas); }
+.mcp .top div { display: flex; width: fit-content; gap: 2px; padding: 3px; border-radius: 999px; background: light-dark(#d5e0de, #1b2729); }
+.mcp .top button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 999px; font-weight: 600; color: var(--soft); }
+.mcp .top button:hover { color: var(--ink); }
+.mcp .top button[aria-current] { background: light-dark(#ffffff, #33464a); color: var(--ink); box-shadow: var(--shadow); }
+.mcp .top button > span:last-child:not(.i) { font-size: 12.5px; font-weight: 500; color: var(--soft); font-variant-numeric: tabular-nums; }
+.mcp .top button[aria-current] > span:last-child:not(.i) { color: inherit; }
+
+/* Chat */
+.st-key-thread { padding-bottom: 20px; }
+.mcp .ask { display: flex; justify-content: flex-end; }
+.mcp .ask p { max-width: 80%; padding: 7px 14px; border-radius: 14px 14px 4px 14px; background: light-dark(#cfe4dd, #21433c); font-size: 15px; line-height: 22px; text-wrap: pretty; }
+[class*="st-key-v-turn-"]:not(.st-key-v-turn-0) { margin-top: -4px; }
+[class*="st-key-say-"] { max-width: 760px; text-wrap: pretty; }
+
+.mcp .trace { margin-top: 10px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); overflow: hidden; }
+.mcp .step { display: grid; grid-template-columns: 158px 1fr 56px 74px; align-items: center; gap: 12px; width: 100%; height: 34px; padding: 0 10px; }
+.mcp .step.model { height: 24px; color: var(--soft); font-size: 13px; }
+.mcp .step.axis { height: 22px; font-size: 11.5px; color: var(--soft); border-bottom: 1px solid var(--line); }
+.mcp .step.axis .track span { position: absolute; left: var(--left); top: 1px; padding-left: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcp .step .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mcp .step .name code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .step.model .name { padding-left: 32px; }
+.mcp .step.call:hover { background: var(--well); }
+.mcp .step.call.waiting { background: var(--gold-row); }
+.mcp .step.call.waiting .t { color: var(--gold); font-weight: 600; }
+.mcp .step.call[aria-pressed="true"] { background: var(--green-fill); }
+.mcp .step.call.waiting[aria-pressed="true"] { background: var(--gold-fill); }
+.mcp .step .t { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcp .step .go { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.mcp .step .go > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.mcp .step.call.error .t, .mcp .step.call.error .go > span:first-child { color: var(--bad); }
+.mcp .step .go svg { flex: none; width: 13px; height: 13px; }
+.mcp .track { position: relative; height: 100%; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px var(--second)); }
+.mcp .bar { position: absolute; left: var(--left); width: var(--width); max-width: calc(100% - var(--left)); top: 50%; height: 10px; margin-top: -5px; min-width: 4px; border-radius: 5px; background: var(--mid); }
+.mcp .bar.model { height: 4px; margin-top: -2px; background: light-dark(#b3c4c1, #56696b); }
+.mcp .bar.waiting { background: repeating-linear-gradient(135deg, var(--gold-bar) 0 4px, transparent 4px 7px); box-shadow: inset 0 0 0 1.5px var(--gold-bar); }
+.mcp .bar.running { opacity: 0.6; }
+.mcp .bar:is(.error) { background: var(--bad); }
+.mcp .bar:is(.declined, .cancelled) { background: light-dark(#b3c4c1, #56696b); }
+
+/* Approval: the only card with a colored edge */
+.mcp .decide { padding: 14px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 2px light-dark(#f0c96a, #8a6a28), 0 4px 10px light-dark(rgb(18 48 48 / 0.10), rgb(0 0 0 / 0.3)); }
+.mcp .decide header { display: flex; align-items: flex-start; gap: 12px; }
+.mcp .decide header .tile { width: 40px; height: 40px; border-radius: 10px; }
+.mcp .decide header .tile svg { width: 24px; height: 24px; }
+.mcp .decide header div { flex: 1; min-width: 0; }
+.mcp .decide h3 { font-size: 17px; line-height: 21px; }
+.mcp .decide header p { color: var(--soft); }
+.mcp .decide .fields { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.mcp .decide .fields > div { display: flex; gap: 12px; padding: 6px 12px; border-radius: var(--r-in); background: var(--well); }
+.mcp .decide footer { display: flex; align-items: center; gap: 8px; }
+.mcp .decide .link { margin-left: auto; }
+
+/* No height limit here: a box that scrolls could hide a part of what is allowed. */
+.mcp .gap { display: inline-block; padding: 0 8px; border-radius: 6px; font-size: 12px; font-style: normal; font-weight: 500; color: var(--soft); background: var(--card); }
+.mcp .decide .long-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 600; }
+.mcp .decide .fields dd { white-space: pre-wrap; }
+.mcp :is(.decide, aside) .line { margin: 12px 0 6px; padding: 8px 12px; border-radius: var(--r-in); background: var(--well); font: 400 12.5px/20px var(--mono); overflow-wrap: anywhere; }
+.mcp :is(.decide, aside) .line + .quiet { margin-bottom: 12px; }
+.mcp .chip.bad svg { color: inherit; }
+
+.mcp .fields dt { font: 400 12.5px/20px var(--mono); color: var(--soft); }
+.mcp .fields dt, .mcp .head h1 code, .mcp .decide header code { overflow-wrap: anywhere; }
+.mcp .decide .fields > div { max-width: 100%; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
+.mcp .decide .fields :is(dt, dd) { max-width: 100%; }
+.mcp .fields dd { font: 600 13px/20px var(--mono); overflow-wrap: anywhere; }
+
+.st-key-composer { margin-bottom: -26px; filter: drop-shadow(0 2px 5px light-dark(rgb(18 48 48 / 0.08), transparent)); }
+.mcp .attached { display: flex; align-items: center; gap: 8px; width: fit-content; height: 34px; padding: 0 10px 0 5px; border-radius: 10px; background: var(--card); }
+.mcp .attached button svg { width: 14px; height: 14px; }
+
+/* Results */
+/* The shadow at an edge says that the table goes on there. */
+.mcp .scroll { --shade: light-dark(rgb(18 48 48 / 0.22), rgb(0 0 0 / 0.6)); overflow-x: auto; scrollbar-width: thin; background: linear-gradient(to right, var(--card) 40%, transparent) left / 36px 100% no-repeat local, linear-gradient(to left, var(--card) 40%, transparent) right / 36px 100% no-repeat local, linear-gradient(to right, var(--shade), transparent) left / 12px 100% no-repeat, linear-gradient(to left, var(--shade), transparent) right / 12px 100% no-repeat; }
+.mcp table { width: 100%; border-collapse: collapse; margin: 0; font-size: 13.5px; }
+.mcp :is(th, td) { padding: 6px 12px 6px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcp th { padding-top: 0; border-top: 0; font: 400 12px/18px var(--mono); color: var(--soft); }
+.mcp :is(th, td).num { text-align: right; }
+.mcp :is(th, td).num:first-child { text-align: left; }
+.mcp :is(th, td):last-child { padding-right: 0; }
+.mcp .bool { display: inline-block; min-width: 36px; padding: 0 8px; border-radius: 999px; text-align: center; font-weight: 600; font-size: 12.5px; background: var(--green-fill); color: var(--green); }
+.mcp .bool.false { background: var(--well); color: var(--soft); }
+.mcp .code { font: 400 12px/18px var(--mono); padding: 10px 12px; border-radius: var(--r-in); background: var(--well); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp .code b { font-weight: 500; color: var(--green); }
+
+/* Side panel */
+.st-key-panel { position: fixed; z-index: 100; inset: var(--gap) var(--gap) var(--gap) auto; width: var(--panel); overflow-y: auto; padding: 14px 16px 16px; border-radius: 16px; background: var(--card); box-shadow: var(--lift); }
+:root:has(.st-key-panel) :is(.st-key-thread, .st-key-composer) { padding-right: calc(var(--panel) + 2 * var(--gap) - var(--side-pad)); }
+.mcp aside header { display: flex; align-items: center; gap: 10px; }
+.mcp aside header .tile { width: 34px; height: 34px; border-radius: 9px; }
+.mcp aside header .tile svg { width: 20px; height: 20px; }
+.mcp aside header div { flex: 1; min-width: 0; }
+.mcp aside h2 code { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.mcp aside header p { font-size: 13px; color: var(--soft); }
+.mcp .close { align-self: flex-start; color: var(--soft); }
+.mcp aside .facts { display: flex; justify-content: space-between; gap: 10px; margin: 12px 0 0; padding: 8px 12px; border-radius: var(--r-in); background: var(--well); }
+.mcp aside .facts dt { font-size: 12.5px; line-height: 18px; font-weight: 400; color: var(--soft); }
+.mcp aside .facts dd { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcp aside .done dd { color: var(--green); }
+.mcp aside .waiting dd { color: var(--gold); }
+.mcp aside h3 { margin: 16px 0 4px; }
+.mcp aside .fields > div { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.mcp aside .fields > div:first-child { border: 0; }
+.mcp aside table { font-size: 13px; }
+.mcp aside :is(th, td) { padding-right: 10px; }
+.mcp aside td.txt { white-space: normal; overflow-wrap: break-word; }
+.mcp aside .scroll td.long { min-width: 0; overflow-wrap: break-word; }
+.mcp :is(aside, .out) td.long { min-width: 180px; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
+.mcp .seg { display: flex; margin: 16px 0 8px; padding: 3px; border-radius: 999px; background: var(--well); }
+.mcp .seg button { flex: 1; height: 26px; border-radius: 999px; text-align: center; font-weight: 600; font-size: 13.5px; color: var(--soft); }
+.mcp .seg button[aria-selected="true"] { background: light-dark(#ffffff, #3a4d51); color: var(--ink); box-shadow: var(--shadow); }
+.mcp aside > .btn { margin-top: 12px; width: 100%; }
+
+/* Tools */
+.mcp .list section { padding: 8px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .list section + section { margin-top: 10px; }
+.mcp .list h3 { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px 2px; }
+.mcp .list h3 em { font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .list h3 > .n { margin-left: auto; font-weight: 400; color: var(--soft); }
+.mcp .list button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: var(--r-in); }
+.mcp .list button:hover { background: var(--well); }
+.mcp .list button[aria-current] { background: var(--green-fill); }
+.mcp .list button[aria-current] code { font-weight: 650; }
+.st-key-form { padding: 14px 16px 16px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .head { display: flex; align-items: center; gap: 12px; }
+.mcp .head .tile { width: 40px; height: 40px; border-radius: 10px; }
+.mcp .head .tile svg { width: 24px; height: 24px; }
+.mcp .head div { flex: 1; min-width: 0; }
+.mcp .head h1 code { font-size: 17px; line-height: 22px; font-weight: 650; }
+.mcp .head p { color: var(--soft); }
+.mcp .out { padding: 12px 16px 8px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .out header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mcp .out h2 { font-size: 16px; }
+.mcp .out .ok { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 6px; font-size: 13.5px; color: var(--green); }
+.mcp .plain { padding: 2px 16px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .plain tr:first-child td { border-top: 0; }
+.mcp .plain td { padding-block: 7px; font-size: 14px; }
+.mcp .plain td:last-child { text-align: right; }
+.mcp .nothing { display: grid; justify-items: center; gap: 6px; padding: 96px 0; color: var(--soft); }
+.mcp .nothing h2 { font-size: 18px; line-height: 26px; color: var(--ink); }
+.mcp .nothing > .i svg { width: 40px; height: 40px; }
+.mcp .nothing .btn { margin-top: 10px; }
+
+.mcp .connected { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .connected > div { flex: 1; min-width: 0; }
+.mcp .connected p { color: var(--soft); }
+
+/* First run */
+.mcp .first { padding-top: 52px; }
+.mcp .first h1 { font-size: 28px; line-height: 36px; font-weight: 750; letter-spacing: -0.015em; }
+.mcp .first > p { margin: 4px 0 22px; font-size: 15px; line-height: 22px; color: var(--soft); }
+.mcp .first :is(b, small) { display: block; }
+.mcp .first .lead { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 0 14px; padding: 16px; border-radius: 16px; background: var(--card); box-shadow: var(--lift); }
+.mcp .first .lead .tile { width: 48px; height: 48px; border-radius: 12px; }
+.mcp .first .lead .tile svg { width: 28px; height: 28px; }
+.mcp .first .lead b { font-size: 16px; line-height: 23px; }
+.mcp .first .lead .btn { height: 36px; padding: 0 18px; }
+.mcp .first .names { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.mcp .first .names code { padding: 2px 9px; border-radius: 7px; font-size: 12px; background: var(--well); color: var(--soft); }
+.mcp .first .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.mcp .first .pair button { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: light-dark(#f5f8f7, #162022); }
+.mcp .first .pair button:nth-child(3) { grid-column: 1 / -1; }
+.mcp .first .pair button:hover { background: var(--card); }
+.mcp .first .pair button > span:nth-child(2) { flex: 1; }
+.mcp .first .pair .i:first-child { color: var(--green); }
+.mcp .first .pair .i:first-child svg { width: 24px; height: 24px; }
+.mcp .first .pair .i:last-child { color: var(--soft); }
+
+/* Add server */
+.mcp .via { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mcp .via button { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
+.mcp .via button[aria-checked="true"] { background: var(--green-fill); box-shadow: 0 0 0 2px var(--green-solid); }
+.mcp .via button .i { color: var(--green); }
+.mcp .via button svg { width: 24px; height: 24px; }
+.mcp .via :is(b, small) { display: block; }
+.mcp .review { padding: 12px 14px; border-radius: var(--r); background: var(--gold-fill); }
+.mcp .review b { display: flex; align-items: center; gap: 8px; color: var(--gold); }
+.mcp .review .line { display: block; margin: 8px 0; padding: 7px 10px; border-radius: var(--r-in); background: var(--card); overflow-wrap: anywhere; }
+
+/* Model and approval stay at the bottom of the sidebar. The server list scrolls above them. */
+.st-key-session { position: absolute; bottom: 24px; width: 224px; }
+.mcp .servers { max-height: calc(100vh - 345px); overflow-y: auto; }
+
+:is(.st-key-dialog-actions, [class*="st-key-form-actions"]) * { font-weight: 600; }
+
+/* On Tools there is no room beside the form, so the panel opens over a dimmed page. */
+:root:has(.st-key-list) .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
+
+/* Room for the message box and an attached result below the question */
+.mcp :is(.decide, .end) { scroll-margin-bottom: 106px; }
+:root:has(.mcp :is(.attached, .stop)) .mcp :is(.decide, .head, .end) { scroll-margin-bottom: 158px; }
+
+.st-key-v-beat { display: none; }
+
+/* Narrow: the panel covers the chat instead of squeezing it */
+@media (max-width: 1200px) {
+  .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
+  :root:has(.st-key-panel) :is(.st-key-thread, .st-key-composer) { padding-right: 0; }
+  .mcp .step { grid-template-columns: 150px 1fr 54px 70px; gap: 8px; }
+}
+
+/* Parts that the design did not have */
+.mcp a.btn { text-decoration: none; }
+.mcp .turn, .mcp .end { min-height: 1px; }
+.mcp .ask small { display: block; color: var(--green); }
+.mcp .notice { display: flex; gap: 8px; padding: 9px 12px; border-radius: var(--r-in); background: light-dark(#fbe0dd, #40221f); color: light-dark(#7d1b14, #ffc0ba); font-size: 13.5px; white-space: pre-line; overflow-wrap: anywhere; }
+.mcp .notice .i { padding-top: 2px; }
+.mcp .warn { display: flex; gap: 6px; margin: 2px 0 8px; color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.mcp pre.text { max-height: 420px; overflow: auto; font: 400 13px/20px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp pre.text.bad { color: var(--bad); }
+.mcp .result { display: grid; gap: 10px; min-width: 0; }
+.mcp .result img { max-width: 100%; max-height: 320px; border-radius: var(--r-in); justify-self: start; }
+.mcp .code { max-height: 420px; overflow-y: auto; }
+.mcp .top .waits { width: 8px; height: 8px; border-radius: 50%; background: var(--gold-bar); }
+.mcp .stop { display: flex; justify-content: center; }
+.mcp .stop .btn { background: var(--card); box-shadow: var(--shadow); }
+.mcp .stop .square { width: 10px; height: 10px; border-radius: 2px; background: var(--bad); }
+.mcp .tries { display: grid; justify-items: start; gap: 6px; margin-top: 14px; }
+.mcp .try { padding: 6px 12px; border-radius: 14px 14px 14px 4px; background: light-dark(#f5f8f7, #162022); }
+.mcp .try:hover { background: var(--card); }
+.mcp aside footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.mcp aside :is(.failed, .error) dd { color: var(--bad); }
+.mcp aside .ready dd { color: var(--green); }
+.mcp aside .needs_sign_in dd { color: var(--gold); }
+.mcp aside > pre.text.bad { margin-top: 12px; }
+.mcp aside .facts div { flex: none; }
+.mcp aside .facts div.free { flex: 0 1 auto; min-width: 40px; }
+.mcp aside .facts dd { overflow: hidden; text-overflow: ellipsis; }
+.mcp .out .ok.wrong { color: var(--bad); }
+.mcp .out .ok.still { color: var(--soft); }
+/* The bold rows of the import list and of a result */
+.mcp :is(.out, .imported) .fields > div { display: grid; grid-template-columns: 180px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.mcp :is(.out, .imported) .fields > div:first-child { border: 0; }
+.mcp .out .message { padding: 8px 12px; border-radius: var(--r-in); background: var(--well); }
+.mcp .list button.two { display: grid; grid-template-columns: 100%; gap: 0; height: auto; padding: 6px 8px; }
+.mcp .list button.two > span { width: 100%; display: flex; justify-content: space-between; gap: 8px; }
+.mcp .list button.two code { font-weight: 400; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .list button code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp .head p code { color: var(--soft); overflow-wrap: anywhere; }
+.mcp .head .say { white-space: pre-line; overflow-wrap: anywhere; }
+[class*="st-key-asked-"] { padding: 14px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 2px light-dark(#f0c96a, #8a6a28), 0 4px 10px light-dark(rgb(18 48 48 / 0.10), rgb(0 0 0 / 0.3)); }
+.st-key-list { position: sticky; top: 56px; max-height: calc(100vh - 72px); overflow-y: auto; }
+
+/* Export and clear sit in the strip of the page switch, at its right end */
+.st-key-chat-actions { position: fixed; z-index: 60; top: 12px; right: var(--side-pad); width: auto; }
+:root:has(.st-key-panel) .st-key-chat-actions { right: calc(var(--panel) + 2 * var(--gap)); }
+
+/* Streamlit darkens its buttons almost to black under the pointer. Ours get lighter. */
+:is(.st-key-run-tool, .st-key-read, .st-key-preview, .st-key-dialog-ok, [class*="st-key-send-"]) button:hover:enabled { background: var(--green-solid); border-color: var(--green-solid); filter: brightness(1.12); }
+[class*="st-key-json"] textarea { font: 400 13px/20px var(--mono); }
+.mcp .end > * { margin-bottom: 16px; }
+
+/* No room for them beside the page switch: they go below the last turn */
+@media (max-width: 1300px) { :root:has(.st-key-panel) .st-key-chat-actions { position: static; } }
+@media (max-width: 1040px) { .st-key-chat-actions { position: static; } }
+@media (min-width: 1201px) and (max-width: 1300px) { :root:has(.st-key-panel) .st-key-chat-actions { padding-right: calc(var(--panel) + 2 * var(--gap) - var(--side-pad)); } }
+
+/* The fields and buttons of a question are below its head, and they must be on the screen too */
+:root:has(.mcp) [class*="st-key-asked-"] .mcp .head { scroll-margin-bottom: min(45vh, 360px); }
+
+/* A narrow list keeps the name of a tool, and shows only the icon of its mark */
+@media (max-width: 1200px) {
+  .mcp .list .k { font-size: 0; gap: 0; }
+  .mcp .out .ok { white-space: nowrap; }
+}

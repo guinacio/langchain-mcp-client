@@ -1,29 +1,30 @@
 [project]
-name = "langchain-mcp-client"
-version = "0.5.0"
-description = "Add your description here"
+name = "streamlit-mcp-playground"
+version = "2.0.0.dev0"
+description = "Try the tools, resources and prompts of MCP servers by hand, or let a model use them, in a small Streamlit app."
 readme = "README.md"
-requires-python = ">=3.12"
+license = "MIT"
+requires-python = ">=3.11"
 dependencies = [
-    "aiosqlite>=0.17.0",
-    # Core LangChain ecosystem versions
-    "langchain==1.3.14",
-    "langchain-anthropic==1.5.3",
-    "langchain-core==1.5.3",
-    "langchain-google-genai==4.3.2",
-    "langchain-mcp-adapters==0.3.1",
-    "langchain-ollama==1.1.0",
-    "langchain-openai==1.4.1",
-    "langgraph==1.2.10",
-    "langgraph-checkpoint-sqlite==3.1.1",
-    "mcp==1.29.0",
-    "nest-asyncio>=1.6.0,<2.0.0",
-    "ollama>=0.6.0",
-    "streamlit==1.54.0",
-    # JsonOutputParser compatibility
-    "jsonpointer==3.0.0",
-    "aiohttp>=3.14.1",
-    "pypdf>=6.14.2",
+    "fastmcp>=4.2.11,<4.3",
+    "httpx2>=2.18",
+    "jsonschema>=4.26",
+    "langchain[mcp]>=1.7.1,<1.8",
+    "langchain-anthropic>=1.9.3",
+    "langchain-google-genai>=4.6.1",
+    "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.8.11",
+    "langgraph>=1.3.6",
+    "streamlit>=1.69.0,<1.70",
+]
+
+[dependency-groups]
+dev = [
+    "playwright>=1.66.1",
+    "pytest>=9.2.0",
+    "pytest-timeout>=2.4",
+    "pytest-xdist>=3.8",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
@@ -31,4 +32,26 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+packages = ["streamlit_mcp_playground"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "RUF"]
+ignore = ["RUF001", "RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 120
+addopts = "-ra"
+markers = [
+    "browser: needs Chromium for Playwright",
+    "page: draws a page with AppTest",
+]
+filterwarnings = ["ignore::langchain_core._api.LangChainBetaWarning"]

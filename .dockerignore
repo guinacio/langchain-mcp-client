@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!app.py
+!.streamlit
+!streamlit_mcp_playground
+**/__pycache__
+.streamlit/secrets.toml

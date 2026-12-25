@@ -1,29 +1,23 @@
-FROM python:3.12-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.11-python3.13-trixie-slim
 
 WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1 UV_PYTHON_DOWNLOADS=never
 
-# Install UV
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
-
-# Copy dependency files and readme used by build backend
 COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --locked --no-install-project
 
-# Sync dependencies (no dev)
-RUN uv sync --frozen --no-dev
+COPY .streamlit .streamlit
+COPY app.py ./
+COPY streamlit_mcp_playground streamlit_mcp_playground
+RUN uv sync --locked
 
-FROM python:3.12-slim
-WORKDIR /app
+# The app writes nothing to disk, so it does not need to own its files.
+RUN useradd --create-home app
+USER app
 
-# Copy virtualenv from builder (keep same path)
-COPY --from=builder /app/.venv /app/.venv
-ENV PATH="/app/.venv/bin:$PATH"
-
-# Copy application source
-COPY . .
-
-# Expose ports for Streamlit app and MCP server
 EXPOSE 8501
-EXPOSE 8000
+HEALTHCHECK --start-period=30s CMD ["/app/.venv/bin/python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
 
-# Default command: start MCP server and Streamlit (use explicit venv binaries)
-CMD ["sh", "-lc", "/app/.venv/bin/python weather_server.py & /app/.venv/bin/streamlit run app.py --server.port=8501 --server.address=0.0.0.0"]
+# 0.0.0.0 is needed inside a container. The app then turns off commands, keys from the environment, private addresses
+# and OAuth. docker-compose.yml publishes the port on this computer only.
+CMD ["/app/.venv/bin/streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--browser.serverAddress", "localhost", "--server.headless", "true"]

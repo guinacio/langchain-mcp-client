@@ -1,0 +1,72 @@
+[server]
+address = "localhost"
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[runner]
+magicEnabled = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+font = "Instrument Sans, system-ui, sans-serif"
+headingFont = "Source Serif, Georgia, serif"
+codeFont = "JetBrains Mono, ui-monospace, monospace"
+baseFontSize = 15
+codeFontSize = "12.5px"
+headingFontWeights = 600
+baseRadius = "2px"
+buttonRadius = "2px"
+paddingTop = "2.75rem"
+paddingBottom = "2rem"
+showWidgetBorder = false
+showSidebarBorder = false
+
+[[theme.fontFaces]]
+family = "Instrument Sans"
+url = "app/static/instrument-sans.woff2"
+weight = "400 700"
+
+[[theme.fontFaces]]
+family = "Source Serif"
+url = "app/static/source-serif.woff2"
+weight = "200 900"
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/jetbrains-mono.woff2"
+weight = "100 800"
+
+[theme.light]
+primaryColor = "#A31D5D"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5EDF1"
+textColor = "#24121F"
+borderColor = "#DCC9D3"
+
+[theme.light.sidebar]
+backgroundColor = "#35122C"
+secondaryBackgroundColor = "#4D2241"
+textColor = "#F7E9F1"
+primaryColor = "#F3A6C4"
+borderColor = "#6A3B5C"
+
+[theme.dark]
+primaryColor = "#C2357A"
+backgroundColor = "#191017"
+secondaryBackgroundColor = "#2A1C27"
+textColor = "#F3E8EE"
+borderColor = "#4C3445"
+
+[theme.dark.sidebar]
+backgroundColor = "#2A0F23"
+secondaryBackgroundColor = "#421B37"
+textColor = "#F7E9F1"
+primaryColor = "#F3A6C4"
+borderColor = "#5C304F"
+
+[theme.sidebar]
+paddingTop = "0rem"

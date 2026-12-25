@@ -1,16 +1,17 @@
-version: '3'
-
 services:
-  mcp-client:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  playground:
+    build: .
+    init: true
     ports:
-      - "127.0.0.1:8501:8501"  # Local-only Streamlit app
-      - "127.0.0.1:8000:8000"  # Local-only MCP server
-    volumes:
-      - .:/app
+      - "127.0.0.1:8501:8501" # this computer only
     environment:
-      - PYTHONUNBUFFERED=1
-      - MCP_ALLOW_PRIVATE_URLS=true
-    restart: unless-stopped
+      # Only you can reach the app, so it may use your keys. Remove this line before you let others in.
+      MCP_PLAYGROUND_ALLOW_ENV_KEYS: "1"
+      # Remove the # to connect to servers on this computer, at http://host.docker.internal:<port>/mcp
+      # MCP_PLAYGROUND_ALLOW_PRIVATE_URLS: "1"
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      GOOGLE_API_KEY:
+      OLLAMA_HOST:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

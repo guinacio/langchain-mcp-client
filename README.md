@@ -1,275 +1,108 @@
-# LangChain MCP Client Streamlit App
+# MCP Playground
 
-This Streamlit application provides a user interface for connecting to MCP (Model Context Protocol) servers and interacting with them using different LLM providers (OpenAI, Anthropic, Google, Ollama).
+An app to try out servers that use the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). It runs on your computer and is written in Python with Streamlit, FastMCP and LangChain.
 
-![App Screenshot](screenshot1.png)
+- Connect to a server: a command on your computer (stdio) or an address (Streamable HTTP).
+- Run its tools by hand, read its resources, fill in its prompts.
+- Let a model use the tools, and see each step: what was called, with which arguments, how long it took and what came back.
+- Decide which calls may run. In the chat, the app asks by default before each tool that the server does not mark as read only.
 
-## ⚠️ Development Status
+![A chat turn. The trace shows each step, a card asks before a loan is renewed, and a panel shows the details of one call.](docs/screenshots/chat.png)
 
-**This application is currently in active development.** While functional, you may encounter bugs, incomplete features, or unexpected behavior. We appreciate your patience and welcome feedback to help improve the application.
+## Start
 
-## Features
+You need [uv](https://docs.astral.sh/uv/). It also gets Python for you.
 
-- **Multi-Provider LLM Support**: OpenAI, Anthropic Claude, Google Gemini, and Ollama
-- **OpenAI Reasoning Models Support**: Enhanced support for o3-mini, o4-mini with specialized parameter handling
-- **Streaming Responses**: Real-time token-by-token streaming for supported models
-- **File Attachments & Multimodal Input**: Attach images, PDFs, and text/Markdown files to your chat messages (vision-capable models only for images)
-- **MCP (Model Context Protocol) Integration**: Connect to MCP servers for tool access
-- **Advanced Memory Management**: Short-term session memory and persistent cross-session memory
-- **Multi-Server Support**: Connect to multiple MCP servers simultaneously
-- **Tool Testing Interface**: Test individual tools with custom parameters
-- **Chat-Only Mode**: Use without MCP servers for simple conversations
-- **Advanced Model Configuration**: Custom temperature, max tokens, timeout, and system prompts
-- **Intelligent Model Validation**: Automatic parameter validation and compatibility checking
-- **Comprehensive Logging**: Track all tool executions and conversations
-- **Export/Import**: Save and load conversation history
-- **Containerized Deployment**: Easy Docker setup
-
-![Chat Screenshot](screenshot2.png)
-
-## NEW - File Attachments (Multimodal Input)
-
-The application now supports attaching files to your chat messages.
-
-### Supported File Types
-- ✅ Images: PNG, JPG, JPEG, GIF, WEBP (requires a vision-capable model)
-- ✅ Documents: PDF (text extracted client-side)
-- ✅ Text: TXT, MD
-
-### How To Attach Files
-1. Drag and drop files directly onto the chat input, or
-2. Use the "📎 Attach files (PDF, TXT, images)" expander above the chat to select multiple files.
-
-Attachments are sent along with your next message and appear in the conversation metadata.
-
-### How It Works
-- **Images**: Sent as inline image blocks. Supported by OpenAI GPT-4o/o4 family, Anthropic Claude 3.x, and Google Gemini models. Not supported by Ollama in this app.
-- **PDFs**: Text is extracted locally using `pypdf` and included as contextual text alongside your prompt.
-- **Text/Markdown**: File contents are read and included as additional text context.
-
-### Provider Support Notes
-- **OpenAI**: Use vision-capable models (e.g., gpt-4o, o4-*, gpt-4.1, gpt-4-turbo) for images. Text/PDF work across text models.
-- **Anthropic**: Claude 3 family (Sonnet/Opus/Haiku) supports images and text.
-- **Google**: Gemini models support images, text, and MCP tool calling.
-- **Ollama**: Images not supported here; PDFs/Text are included as text.
-
-## NEW - Streaming Support
-
-The application now supports real-time streaming responses for all compatible models:
-
-### Supported Models with Streaming
-- ✅ **OpenAI**: All GPT models (GPT-4o, GPT-4, GPT-3.5-turbo) + Reasoning models (o3-mini, o4-mini)
-- ✅ **Anthropic**: All Claude models (Claude-3.5-Sonnet, Claude-3-Opus, Claude-3-Haiku)
-- ✅ **Google**: All Gemini models (Gemini-2.0-Flash, Gemini-2.5-Pro-Exp)
-- ✅ **Ollama**: All local models (Granite, Qwen, etc.)
-- ❌ **OpenAI o1 Series**: o1, o1-mini, o1-preview (not supported due to API limitations)
-
-### How It Works
-1. **Enable Streaming**: Toggle in the "🌊 Streaming Settings" section in the sidebar
-2. **Real-time Display**: Responses appear token by token as they're generated
-3. **Tool Integration**: See tool execution status in real-time
-4. **Fallback Support**: Automatically falls back to non-streaming if issues occur
-
-### Benefits
-- **Better User Experience**: See responses as they're being generated
-- **Faster Perceived Response Time**: Start reading while the model is still generating
-- **Real-time Feedback**: Know immediately when tools are being executed
-- **Interactive Feel**: More engaging conversation experience
-
-## OpenAI Reasoning Models Support
-
-The application now includes enhanced support for OpenAI's reasoning models with specialized handling:
-
-### Supported Reasoning Models
-- ✅ **o3-mini**: Fast reasoning model with streaming support
-- ✅ **o4-mini**: Advanced reasoning model with streaming support
-- ❌ **o1 Series**: o1, o1-mini, o1-preview (not supported due to unique API requirements)
-
-### Reasoning Model Features
-- **Automatic Parameter Optimization**: Uses `max_completion_tokens` instead of `max_tokens`
-- **Temperature Handling**: Automatically disables temperature for reasoning models (they use fixed temperature)
-- **Reasoning Effort**: Automatically sets reasoning effort to "medium" for optimal performance
-- **Streaming Support**: o3/o4 series support real-time streaming (o1 series does not)
-- **Smart Validation**: Prevents incompatible parameter combinations with clear error messages
-
-### User Experience
-- **Clear Warnings**: Visual indicators when selecting reasoning models
-- **Alternative Suggestions**: Recommends compatible models when o1 series is selected
-- **Seamless Integration**: Works with all existing features (memory, tools, streaming)
-
-## Configuration System
-
-### LLM Providers & Parameters
-- **OpenAI**: 
-  - **Regular Models**: GPT-4o, GPT-4, GPT-3.5-turbo with temperature (0.0-2.0), max tokens (1-16384), timeout (10-600s)
-  - **Reasoning Models**: o3-mini, o4-mini with specialized parameter handling (no temperature, max_completion_tokens, reasoning_effort)
-  - **Unsupported**: o1, o1-mini, o1-preview (incompatible API requirements)
-- **Anthropic**: Claude-3.5-Sonnet, Claude-3-Opus, Claude-3-Haiku with temperature (0.0-1.0), max tokens (1-8192), timeout (10-600s)  
-- **Google**: Gemini-2.5-Flash-Lite, Gemini-2.5-Pro with temperature (0.0-2.0), max tokens (1-32768), timeout (10-600s)
-- **Ollama**: Local models (Granite3.3:8b, Qwen3:4b) with temperature (0.0-2.0), max tokens (1-32768), timeout (10-600s)
-
-### Custom Model Support
-All providers now support an **"Other"** option that allows you to specify custom model names:
-- **OpenAI**: Enter any OpenAI model name (e.g., gpt-4-turbo, o3-mini, custom fine-tuned models)
-- **Anthropic**: Enter any Anthropic model name (e.g., claude-3-sonnet-20240229)
-- **Google**: Enter any Google model name (e.g., gemini-pro, gemini-1.5-pro)
-- **Ollama**: Enter any locally available model name (e.g., llama3, codellama, custom models)
-
-### System Prompts
-- **Built-in Presets**: Five specialized system prompts for different use cases
-- **Custom Prompts**: Create and save your own system prompts
-- **Real-time Application**: Apply configuration changes with instant feedback
-- **Configuration Status**: Visual indicators showing applied/changed/default states
-
-### Configuration Management
-- **Apply Configuration**: Smart button that detects changes and applies settings
-- **Export/Import**: Save configurations as JSON files for backup or sharing
-- **Reset Options**: Reset to defaults or previously applied settings
-- **Change Detection**: Real-time tracking of configuration modifications
-
-## Memory System
-
-### Memory Types
-
-1. **Short-term (Session)**: 
-   - Conversations stored in browser session memory
-   - Lost when browser is closed or app restarted
-   - Uses LangGraph's InMemorySaver
-
-2. **Persistent (Cross-session)**:
-   - Conversations stored in SQLite database (`conversations.db`)
-   - Persists across browser sessions and app restarts
-   - Uses LangGraph's SqliteSaver with custom metadata management
-   - Auto-saves conversations during chat
-   - Browse, load, and manage saved conversations
-
-### Advanced Memory Features
-
-- **Conversation Import/Export**: Import previous conversations with preview and confirmation system
-- **Thread Management**: Switch between different conversation threads with unique IDs
-- **Memory Analytics**: Track message counts, memory usage, conversation statistics, and database size
-- **Conversation Browser**: View and manage all stored conversations with metadata and search capabilities
-- **History Tool Integration**: When memory is enabled, the agent gains access to a `get_conversation_history` tool that allows it to:
-  - Search through previous conversations by type or content
-  - Reference earlier discussions and maintain context
-  - Summarize conversation topics and filter messages
-  - Access specific parts of the conversation history with clean, formatted output
-
-### Memory Safety & Performance
-- **Import Validation**: Safe import system with format validation and preview before applying
-- **Loop Prevention**: Robust safeguards against infinite loops during memory operations
-- **Flexible Limits**: Configurable message limits and memory constraints
-- **Real-time Status**: Visual indicators for memory state, thread information, and change detection
-
-## Tool Testing & Analytics
-- **Individual Tool Testing**: Access via the "🔧 Test Tools" tab
-- **Dynamic Parameter Forms**: Auto-generated forms based on tool schemas with real-time validation
-- **Performance Tracking**: Execution timing, success/failure rates, and detailed statistics
-- **Test History**: Complete test result history with export capabilities
-- **Result Analysis**: Success rate calculations and average execution time metrics
-- **JSON Export**: Export test results and performance data for external analysis
-
-## Future Improvements
-
-- **STDIO MCP Servers**: Support for connecting to MCP servers using standard input/output (STDIO) for more flexible server configurations
-- **RAG (Document Indexing)**: Index and retrieve from uploaded documents across sessions (attachments are supported now; full retrieval remains planned)
-- **Enhanced Tool Validation**: Advanced parameter validation and schema checking for MCP tools
-- **Multi-threaded Processing**: Parallel processing for multiple tool executions and server connections
-
-## Installation
-
-1. Clone this repository:
-```bash
-git clone https://github.com/guinacio/langchain-mcp-client.git
-cd langchain-mcp-client
 ```
-
-### Recommended: Install with UV
-
-UV manages a project-local `.venv` and pins from `pyproject.toml`/`uv.lock`.
-
-```bash
-uv sync --all-extras --dev
-```
-
-Run the app with UV:
-
-```bash
+git clone https://github.com/guinacio/streamlit-mcp-playground.git
+cd streamlit-mcp-playground
 uv run streamlit run app.py
 ```
 
-The application will be available at http://localhost:8501
+Open http://localhost:8501 and choose **Start example**. The example server and the scripted model are included. They need no key and no account.
 
-## Security and deployment
+The scripted model is not a language model. It follows fixed rules and knows a few questions about the example server.
 
-This application is local-first and does not include multi-user authentication.
-The bundled Docker Compose configuration therefore publishes Streamlit and the
-example MCP server on `127.0.0.1` only. Do not change that binding to `0.0.0.0`
-or expose the app through a tunnel/public ingress unless you add authentication
-at a trusted reverse proxy.
+### With Docker
 
-Persistent conversations are isolated by a server-issued per-session namespace.
-Pre-upgrade, globally-scoped conversation rows are quarantined during migration
-and are not exposed to new sessions.
-For a trusted single-user deployment that needs storage across browser restarts,
-set a strong `MCP_CLIENT_STORAGE_KEY`; every user of that deployment will share
-that namespace, so do not use this mode for multi-user hosting.
-
-Outbound MCP and Ollama URLs are validated server-side. Loopback URLs remain
-enabled for local development; link-local/cloud-metadata and reserved addresses
-are always blocked. Access to trusted RFC1918/private-network servers requires
-the deployment operator to set `MCP_ALLOW_PRIVATE_URLS=true` (already set in the
-local-only Docker Compose service).
-
-Example local environment configuration:
-
-```env
-MCP_CLIENT_STORAGE_KEY="generate-a-long-random-value"
-MCP_ALLOW_PRIVATE_URLS=true  # only when trusted LAN MCP/Ollama hosts are needed
+```
+docker compose up --build
 ```
 
-### Alternative: Install with pip and requirements.txt
+In a container the app cannot run commands on your computer, so it connects to addresses only. The example server works. See the comments in [`docker-compose.yml`](docker-compose.yml) to reach servers on your own computer.
 
-```bash
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
+## Models
+
+Choose a model at the bottom left.
+
+| Provider | Key |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY`, or type it in the app |
+| OpenAI | `OPENAI_API_KEY`, or type it in the app |
+| Google | `GOOGLE_API_KEY`, or type it in the app |
+| Ollama | None. It uses `OLLAMA_HOST`, or `http://localhost:11434` |
+
+A key that you type stays in memory until the session ends.
+
+Anthropic and OpenAI were tried with real keys on Windows on 2026-12-25: full turns with tool calls and approvals, with `claude-haiku-4-5`, `claude-haiku-5-5` and `gpt-4.1-mini`. Google and Ollama have not been tried yet. The tests use a scripted model and a small stand-in for the provider addresses.
+
+## Servers
+
+**Run a command.** The app shows the exact command and starts it only after you allow it. The program runs with your permissions and without a sandbox. It gets a few basic variables such as `PATH`, and only those other variables that you name.
+
+**Give the model a browser.** This button on the first page fills in the command for [Playwright MCP](https://github.com/microsoft/playwright-mcp). You check it, and only then it starts. It needs [Node.js](https://nodejs.org) and Google Chrome. To use Microsoft Edge instead, add `--browser msedge` to the arguments. Add `--headless` if you do not want to see the window. The browser starts without your own profile, so you are not signed in anywhere. Copies of pages and pictures go to a new temporary folder, not to the folder of the app.
+
+**Connect to a URL.** Sign in with nothing, a bearer token, a header of your choice, or OAuth.
+
+**Save list** writes your servers to a JSON file with an `mcpServers` list. The file has no token that you typed in a token field. It has addresses and arguments as you typed them, so do not put a secret there. **Import a list** reads such a file. Imported servers do not start by themselves.
+
+![The dialog to add a server shows the exact command before it runs.](docs/screenshots/add-server.png)
+
+## Tools, resources and prompts
+
+The form for a tool comes from its input schema. A field that you leave empty is not sent. You can also write the arguments as JSON. The app checks the result against the output schema, if there is one, and shows a result that does not match.
+
+![The Tools page with a form and a result table.](docs/screenshots/tools.png)
+
+A server can ask you something while a tool runs (elicitation). The question appears as a form, or as an address that you can open.
+
+## Security
+
+Read this before you let other people use your copy.
+
+- The app has no login. By default it listens on `localhost` only and refuses other host names.
+- If you change the address so that others can reach the app, it turns off commands, OAuth, keys from the environment and addresses on its own computer. `MCP_PLAYGROUND_ALLOW_STDIO=1` and `MCP_PLAYGROUND_ALLOW_ENV_KEYS=1` turn two of these on again. With the first one, everybody who can open the app can run programs on that computer.
+- A reverse proxy in front of the app must pass on the `Host` header. The app compares it with the address of the page.
+- Addresses on a private network are refused until you set `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1`.
+- "Read only" is what the server says about its own tool. The app cannot check it, and it does not mean "stays on this computer". Some read only tools reach the internet, such as `fetch`, which reads web pages. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
+- Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call protects you only where there is one. With **Ask unless read only**, which is the default, a tool marked read only runs without a question.
+- Take care when one server reads your files and another one reaches the internet. A web page can hold hidden text that tells the model to read a file and then to open an address with the content of that file in it. If both tools are marked read only, this happens without a question. Choose **Always ask** when you connect servers like these together. Then you see every call, with the full address, before it runs.
+- Texts from servers are shown as text, never as HTML. Images in answers of a model become links, so that they do not load by themselves.
+
+## What it does not do
+
+- It keeps no history. A chat ends with the page. A reload starts a new session. **Export** saves the chat as JSON.
+- It does not show the user interfaces that some tools bring (MCP Apps). It tells you when a tool has one.
+- It does not answer requests for model output from a server (sampling).
+- It does not connect with the old HTTP+SSE transport.
+
+If you need more than this, look at the official [MCP Inspector](https://github.com/modelcontextprotocol/inspector).
+
+### Not in version 2 any more
+
+Version 1 had more features: the SSE transport, chats in a SQLite database, memory modes, a tool to search the history, saved configurations, presets and statistics for tools, and files in the chat. They are gone. The last code of version 1 is at the tag [`v1`](https://github.com/guinacio/streamlit-mcp-playground/tree/v1).
+
+## Development
+
+```
+uv run ruff check . && uv run ruff format --check .
+uv run pytest -n 4 -m "not browser"
+uv run playwright install chromium
+uv run pytest -n 2 -m browser
 ```
 
-## Setting Up an MCP Server
+No test needs a key. The [plan](docs/v2/plan.md) says how the app is built and why. [PROGRESS.md](docs/v2/PROGRESS.md) lists what changed on the way. `uv run python docs/screenshots/shoot.py` makes the screenshots again.
 
-To use this application, you'll need an MCP server running or a valid URL to an MCP server.
-Use the simple MCP server available on `weather_server.py` for a quick test:
+## License
 
-Run with UV (recommended):
-```bash
-uv run python weather_server.py
-```
-
-Alternative (pip/venv):
-```bash
-python weather_server.py
-```
-
-The server will start on port 8000 by default. In the Streamlit app, you can connect to it using the URL `http://localhost:8000/sse`.
-
-## Troubleshooting
-
-- **Connection Issues**: Ensure your MCP server is running and accessible
-- **API Key Errors**: Verify that you've entered the correct API key for your chosen LLM provider
-- **Tool Errors**: Check the server logs for details on any errors that occur when using tools
-- **Reasoning Model Issues**: 
-  - If you see "o1 Series Models Not Supported", use o3-mini or o4-mini instead
-  - Reasoning models don't support custom temperature settings
-  - Some reasoning models may not support streaming (check the model-specific warnings)
-- **Custom Model Names**: When using "Other" option, ensure the model name is exactly as expected by the provider's API, and you have access to it.
-- **File Attachments**:
-  - Images require a vision-capable model (e.g., GPT-4o/o4, Claude 3.x, Gemini). Ollama is text-only here.
-  - PDF text extraction depends on the quality of the PDF; scanned images may yield limited text.
-
-## Resources
-
-- [LangChain MCP Adapters](https://github.com/langchain-ai/langchain-mcp-adapters)
-- [Model Context Protocol](https://modelcontextprotocol.io/introduction)
-- [Streamlit Documentation](https://docs.streamlit.io/)
+MIT, see [LICENSE](LICENSE). The fonts and icons have their own licenses, see [LICENSES.txt](streamlit_mcp_playground/static/LICENSES.txt).

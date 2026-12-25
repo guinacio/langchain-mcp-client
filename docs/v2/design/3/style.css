@@ -1,0 +1,187 @@
+/* Direction 3, "Folio": large serif questions, solid color blocks, no borders and no shadows. */
+:root {
+  --ink: light-dark(#24121f, #f3e8ee);
+  --soft: light-dark(#6b5263, #b89faf);
+  --page: light-dark(#ffffff, #191017);
+  --tint: light-dark(#f5edf1, #261925);
+  --tint-2: light-dark(#ead9e2, #3a2636);
+  --rose: light-dark(#a31d5d, #f59cc3);
+  --rose-solid: light-dark(#a31d5d, #c2357a);
+  --block: light-dark(#35122c, #f3a6c4);
+  --on-block: light-dark(#f7e9f1, #2a0f23);
+  --on-block-soft: light-dark(#d9b9cb, #5a1f42);
+  --serif: "Source Serif", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --dim: light-dark(rgb(53 18 44 / 0.35), rgb(0 0 0 / 0.55));
+  --panel: 424px;
+}
+
+/* Reset for our own HTML */
+.mcp * { box-sizing: border-box; }
+.mcp :is(h1, h2, h3, p, ul, dl, dd, pre) { margin: 0; padding: 0; font: inherit; letter-spacing: 0; }
+.mcp ul { list-style: none; }
+.mcp li { margin: 0; padding: 0; font-size: inherit; }
+.mcp em { font-style: normal; }
+.mcp small { font-size: inherit; }
+.mcp button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.mcp code { background: none; padding: 0; color: inherit; }
+.mcp .i { display: inline-flex; flex: none; }
+.mcp .i svg { width: 20px; height: 20px; display: block; }
+.mcp [hidden] { display: none; }
+.mcp .scroll { overflow-x: auto; }
+.mcp table { width: 100%; border-collapse: collapse; margin: 0; }
+
+.mcp { color: var(--ink); font-size: 15px; line-height: 22px; }
+.mcp :is(b, h3) { font-weight: 600; }
+.mcp :is(h1, h2) { font-family: var(--serif); font-weight: 600; font-optical-sizing: auto; }
+.mcp code { font: 500 13px/20px var(--mono); }
+.mcp button:focus-visible { outline: 2px solid var(--rose); outline-offset: 3px; }
+.mcp .btn { display: inline-flex; align-items: center; height: 40px; padding: 0 18px; border-radius: 2px; font-weight: 600; white-space: nowrap; }
+.mcp .btn:is(.primary, .solid) { background: var(--rose-solid); color: #fff; }
+.mcp .btn:is(.primary, .solid):hover { filter: brightness(1.12); }
+.mcp .btn.line { box-shadow: inset 0 0 0 1px currentColor; }
+.mcp .btn.line:hover { background: var(--tint-2); }
+.mcp .link { font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.mcp .link:hover { text-decoration-thickness: 2px; }
+
+/* Sidebar */
+.mcp .brand { margin: -26px 0 24px; font: 600 26px/28px var(--serif); color: #f7e9f1; }
+.st-key-v-servers .mcp { color: #f7e9f1; }
+.st-key-v-servers nav { display: grid; margin: 0 -14px; }
+.st-key-v-servers nav button { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 14px; border-radius: 2px; font-weight: 500; color: #e3c6d6; }
+.st-key-v-servers nav button:hover { color: #fff; }
+.st-key-v-servers nav button[aria-current] { background: #f3a6c4; color: #35122c; font-weight: 600; }
+.mcp h2.side { display: flex; justify-content: space-between; align-items: center; margin: 28px 0 8px; font-size: 19px; line-height: 26px; }
+.mcp h2.side button { color: #f3a6c4; }
+.mcp h2.side svg { width: 24px; height: 24px; }
+.mcp .servers li { padding: 7px 0; }
+.mcp .servers :is(b, small) { display: block; }
+.mcp .servers small, .mcp .servers .none { color: #d0aec1; font-size: 14px; }
+.mcp .servers li button { color: #f3a6c4; font-weight: 600; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Chat */
+:is(.st-key-thread, .st-key-thread-open) { padding-bottom: 28px; }
+.st-key-thread, .st-key-composer { max-width: 940px; }
+.mcp .ask { font-size: 28px; line-height: 36px; letter-spacing: -0.01em; text-wrap: balance; }
+.st-key-v-ask-1 { padding-top: 28px; }
+:is(.st-key-say-0, .st-key-say-1, .st-key-say-2, .st-key-say-3, .st-key-say-after) p { font-family: var(--serif); font-size: 18px; line-height: 28px; max-width: 38em; }
+.mcp .call { background: var(--tint); }
+.mcp .call + .call { margin-top: 4px; }
+.mcp .call > button { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 11px 18px; }
+.mcp .call > button:hover { background: var(--tint-2); }
+.mcp .call > button span { flex: 1; color: var(--soft); }
+.mcp .call > button em { display: flex; align-items: center; gap: 4px; flex: none; font-weight: 600; color: var(--rose); }
+.mcp .call > button em .i { flex: none; }
+.mcp .call > button em svg { width: 12px; height: 12px; }
+.mcp .call .scroll { padding: 0 18px 10px; }
+.mcp .call.on { box-shadow: inset 0 0 0 2px var(--rose-solid); }
+
+.mcp .decide { display: grid; grid-template-columns: 1fr 240px; background: var(--block); color: var(--on-block); }
+.mcp .decide > div { padding: 22px 24px 24px; }
+.mcp .decide > div:last-child { background: light-dark(#4d2241, #e890b2); }
+.mcp .decide h2 { font-size: 28px; line-height: 34px; }
+.mcp .decide p { margin-top: 4px; }
+.mcp .decide footer { display: flex; gap: 8px; margin-top: 18px; }
+.mcp .decide .btn { box-shadow: inset 0 0 0 1px currentColor; }
+.mcp .decide .btn.primary { background: light-dark(#f3a6c4, #35122c); color: light-dark(#35122c, #f7e9f1); box-shadow: none; }
+.mcp .decide .fields > div { grid-template-columns: 64px 1fr; }
+.mcp .decide .fields dt { color: var(--on-block-soft); }
+.mcp .decide .link { margin-top: 10px; }
+
+.mcp .fields > div { display: grid; grid-template-columns: 76px 1fr; gap: 12px; padding: 3px 0; }
+.mcp .fields dt { color: var(--soft); }
+.mcp .fields dd { font-weight: 600; overflow-wrap: anywhere; }
+
+:is(.st-key-composer, .st-key-composer-open) { margin-bottom: -26px; }
+.mcp .attached { display: flex; align-items: center; gap: 10px; width: fit-content; padding: 8px 14px; background: var(--tint-2); }
+
+/* Results */
+.mcp :is(th, td) { padding: 8px 16px 8px 0; border: 0; text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcp td { border-top: 1px solid var(--tint-2); }
+.mcp th { font: 500 12.5px/18px var(--mono); color: var(--soft); }
+.mcp :is(th, td).num { text-align: right; }
+.mcp :is(th, td).num:first-child { width: 1%; }
+.mcp :is(th, td):last-child { padding-right: 0; }
+.mcp .bool.false { color: var(--soft); }
+.mcp .code { font: 400 12px/19px var(--mono); padding: 12px 14px; background: var(--page); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp .code b { font-weight: 500; color: var(--rose); }
+
+/* Side panel */
+.st-key-panel { position: fixed; z-index: 100; inset: 0 0 0 auto; width: var(--panel); overflow-y: auto; padding: 36px 24px 28px; background: var(--tint); }
+:is(.st-key-thread-open, .st-key-composer-open) { padding-right: calc(var(--panel) - 35px); }
+.mcp aside { position: relative; }
+.mcp .close { position: absolute; right: 0; top: 4px; }
+.mcp .close svg { width: 18px; height: 18px; }
+.mcp aside h2 { font-size: 28px; line-height: 34px; padding-right: 40px; }
+.mcp aside .why { margin-top: 4px; color: var(--soft); }
+.mcp aside .btn { margin-top: 16px; }
+.mcp aside .facts { margin-top: 18px; padding: 12px 0; border-block: 1px solid var(--tint-2); }
+.mcp aside h3 { margin: 20px 0 8px; }
+
+/* Tools */
+.mcp .list h3 { margin: 18px 0 4px; color: var(--soft); font-weight: 500; }
+.mcp .list h3:first-child { margin-top: 4px; }
+.mcp .list button { display: flex; justify-content: space-between; align-items: center; width: calc(100% + 14px); margin-left: -14px; height: 38px; padding: 0 14px; font-size: 16px; }
+.mcp .list button:hover { background: var(--tint); }
+.mcp .list button[aria-current] { background: var(--block); color: var(--on-block); font-weight: 600; }
+.mcp .k svg { width: 18px; height: 18px; }
+.mcp .k { display: flex; color: var(--rose); }
+.mcp .list button[aria-current] .k { color: inherit; }
+.mcp .head h1 { font-size: 40px; line-height: 46px; letter-spacing: -0.02em; }
+.mcp .head p { margin-top: 4px; font-size: 16px; line-height: 24px; }
+.mcp .head p span { color: var(--soft); }
+.st-key-form { padding: 14px 0 12px; }
+.mcp .out { padding: 20px 24px 14px; background: var(--tint); }
+.mcp .out header { display: flex; align-items: center; gap: 18px; margin-bottom: 12px; }
+.mcp .out h2 { font-size: 24px; line-height: 32px; }
+.mcp .out header p { flex: 1; padding-top: 4px; color: var(--soft); }
+.mcp .plain { margin-top: 24px; max-width: 840px; display: grid; gap: 4px; }
+.mcp .plain li { display: flex; justify-content: space-between; align-items: center; padding: 18px 24px; background: var(--tint); }
+.mcp .plain h2 { font-size: 20px; line-height: 28px; }
+.mcp .plain p { color: var(--soft); }
+.mcp .plain code { margin-right: 16px; }
+.mcp .nothing .btn { margin-top: 20px; }
+
+/* First run */
+.mcp .first { max-width: 940px; padding-top: 36px; }
+.mcp .first h1 { font-size: 52px; line-height: 58px; letter-spacing: -0.025em; margin-bottom: 36px; }
+.mcp .first h2 { font-size: 22px; line-height: 30px; }
+.mcp .first .lead { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 26px 28px; background: var(--block); color: var(--on-block); }
+.mcp .first .lead h2 { font-size: 26px; line-height: 34px; }
+.mcp .first .lead .btn { background: light-dark(#f3a6c4, #35122c); color: light-dark(#35122c, #f7e9f1); }
+.mcp .first .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.mcp .first .pair button { padding: 22px 28px 24px; background: var(--tint); }
+.mcp .first .pair button:hover { background: var(--tint-2); }
+.mcp .first .pair p { color: var(--soft); }
+.mcp .first .pair em { display: flex; align-items: center; gap: 6px; margin-top: 18px; font-weight: 600; color: var(--rose); }
+.mcp .first .pair em svg { width: 16px; height: 16px; }
+
+/* Add server */
+.mcp .via { display: grid; grid-template-columns: 1fr 1fr; background: var(--tint); }
+.mcp .via button { height: 44px; text-align: center; font-weight: 600; border-radius: 2px; color: var(--soft); }
+.mcp .via button[aria-checked="true"] { background: var(--tint-2); color: var(--ink); box-shadow: inset 0 -3px 0 var(--rose-solid); }
+.mcp .review { padding: 20px 22px; background: var(--block); color: var(--on-block); }
+.mcp .review h2 { font-size: 21px; line-height: 28px; }
+.mcp .review code { display: block; margin: 12px 0; padding: 12px 14px; background: light-dark(#4d2241, #e890b2); overflow-wrap: anywhere; }
+
+/* Model and approval stay at the bottom of the sidebar. The server list scrolls above them. */
+.st-key-session { position: absolute; bottom: 28px; width: 224px; }
+.mcp .servers { max-height: calc(100vh - 540px); overflow-y: auto; }
+
+.st-key-dialog-actions button p, .st-key-form-actions button p { font-weight: 600; }
+
+/* On Tools there is no room beside the form, so the panel opens over a dimmed page. */
+:root:has(.st-key-list) .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
+.mcp aside td.long { white-space: normal; }
+
+/* Room for the message box and an attached result below the question */
+.mcp .decide { scroll-margin-bottom: 116px; }
+:root:has(.mcp .attached) .mcp .decide { scroll-margin-bottom: 176px; }
+
+/* Narrow: the panel covers the chat instead of squeezing it */
+@media (max-width: 1200px) {
+  .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
+  :is(.st-key-thread-open, .st-key-composer-open) { padding-right: 0; }
+  .mcp .decide { grid-template-columns: 1fr 224px; }
+  .mcp .decide > div:last-child { padding-inline: 18px; }
+}
