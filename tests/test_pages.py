@@ -14,7 +14,7 @@ from streamlit.testing.v1 import AppTest
 
 from streamlit_mcp_playground import forms, models, render
 from streamlit_mcp_playground.security import Refused
-from streamlit_mcp_playground.types import ModelChoice, StdioServer
+from streamlit_mcp_playground.types import Answer, Ask, ModelChoice, StdioServer
 from streamlit_mcp_playground.ui import form, session, view
 
 from .conftest import connect, finished, python_server, until
@@ -153,6 +153,39 @@ def test_a_chat_turn_with_approval(page):
     page.run()
     asked = [text for key in page.trees if key.startswith("ask-") for text in [page.text(key)]]
     assert asked and "renew_loan" in asked[0] and "881" in asked[0]
+
+
+def test_a_question_says_how_much_there_is_to_read():
+    """60 empty lines hid the end of a text, right above the button."""
+    body = "Hello Bob\n" + "\n" * 60 + "the secret" + " " * 500 + "x"
+    look = render.whole({"body": body})
+    assert "60 empty lines" in look.text() and "500 spaces" in look.text() and "the secret" in look.text()
+    assert "62 lines, 585 characters" in look.text()
+    assert "long" in render.whole({"body": "x" * 5000}).text()
+    short = render.whole({"body": "a\n\nb\n    c"})
+    assert "long" not in short.text() and "a\n\nb\n    c" in short.text()
+    twice = render.whole({"a\u200b": 1, "a\\u200b": 2}).text()  # two names that look the same
+    assert "1" in twice and "2" in twice
+
+
+def test_only_the_app_can_show_a_sign_in(page):
+    """Any connected server got a sign-in button in the side panel, and it did not show its address."""
+    name = connect(page.space, python_server("odd", str(ODD)))
+    address = "https://login.example/authorize?x=1"
+    asks = page.space._asks
+    for kind, shown in (("url", False), ("sign_in", True)):
+        ask = Ask(asks.new_id(), kind, name, None, "Please", url=address)
+        page.space._loop.submit(asks.ask(ask))
+        until(lambda: page.space.asks())
+        page.run(open=("server", name))
+        panel = page.trees["panel-view"]
+        assert ("Open sign-in page" in panel.text()) is shown
+        assert ("/authorize?x=1" in panel.text()) is shown
+        assert ("Sign in?" in page.text(f"ask-{ask.id}")) is shown
+        if shown:
+            assert "login.example" in [n.text() for n in walk(panel) if n.tag == "b"]
+        page.space.answer(Answer(ask.id, "cancel"))
+        until(lambda: not page.space.asks())
 
 
 def test_a_failed_turn_shows_no_traceback(page):

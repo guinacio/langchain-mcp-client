@@ -70,6 +70,8 @@ def build(choice: ModelChoice, rules: Rules, env: Mapping[str, str] = os.environ
         nothing = {"headers": {"authorization": "none"}}
         return ChatOllama(model=choice.model, base_url=ollama_url(choice, rules, env), client_kwargs=nothing)
     key = key_for(choice, rules, env)
+    if choice.key:
+        _check_headers(choice.provider, env)
     if choice.provider == "openai":
         from langchain_openai import ChatOpenAI
 
@@ -80,7 +82,16 @@ def build(choice: ModelChoice, rules: Rules, env: Mapping[str, str] = os.environ
         return ChatAnthropic(model_name=choice.model, api_key=key)
     from langchain_google_genai import ChatGoogleGenerativeAI
 
-    return ChatGoogleGenerativeAI(model=choice.model, google_api_key=key)
+    # With GOOGLE_GENAI_USE_VERTEXAI the library would take the key of the environment instead.
+    return ChatGoogleGenerativeAI(model=choice.model, google_api_key=key, vertexai=False)
+
+
+def _check_headers(provider: str, env: Mapping[str, str]) -> None:
+    """The OpenAI and Anthropic libraries add the headers of this variable last, so they replace a typed key."""
+    name = f"{provider.upper()}_CUSTOM_HEADERS"
+    headers = {line.partition(":")[0].strip().lower() for line in env.get(name, "").splitlines()}
+    if headers & {"authorization", "x-api-key"}:
+        raise Refused(f"{name} is set where the app runs, and it would replace your key. Remove the key from it.")
 
 
 def list_models(

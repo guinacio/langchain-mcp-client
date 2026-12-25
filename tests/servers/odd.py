@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+from typing import Annotated
 
 from fastmcp import Context, FastMCP
 from fastmcp.tools import ToolResult
@@ -17,6 +18,7 @@ from mcp.types import (
     ResourceLink,
     TextContent,
 )
+from pydantic import Field
 from starlette.responses import JSONResponse
 
 EVIL = (
@@ -38,6 +40,19 @@ def delete_row(row: int) -> str:
     """Counts how often it ran."""
     rows["deleted"] += 1
     return f"deleted {row}, {rows['deleted']} in total"
+
+
+@server.tool(annotations={"destructiveHint": True})
+def send(body: Annotated[str, Field(max_length=5000)]) -> str:
+    """A tool that asks first, also on the Tools page."""
+    return f"sent {len(body)}"
+
+
+@server.tool
+def flood(blocks: int, size: int, fail: bool = False) -> ToolResult:
+    """Many blocks of text."""
+    text = [TextContent(type="text", text="x" * size) for _ in range(blocks)]
+    return ToolResult(content=text, is_error=fail)
 
 
 @server.tool(output_schema={"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]})

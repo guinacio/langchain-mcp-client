@@ -192,7 +192,7 @@ def _edit(name: str) -> None:
 
 def _sign_in(name: str) -> None:
     """Show the open question of this server. Without one, the settings need a token."""
-    if any(a.kind == "url" and a.server == name and a.call_id is None for a in workspace().asks()):
+    if any(a.kind == "sign_in" and a.server == name for a in workspace().asks()):
         state.open = ("server", name)
     else:
         _edit(name)

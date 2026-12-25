@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from mcp.types import ImageContent
 
 from streamlit_mcp_playground import agent
 from streamlit_mcp_playground.scripted import QUESTIONS, ScriptedModel, demo, lines, use
@@ -261,3 +262,29 @@ def test_provider_errors_do_not_show_the_key(space):
     space._hidden.add("sk-typed-0123456789")
     say(space, "go", ValueError("bad key sk-typed-0123456789"))
     assert turn(space).error == "ValueError: bad key (hidden)"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize(("blocks", "size"), [(50, 90_000), (1, 5_000_000), (5000, 0)])
+def test_a_large_result_is_cut_as_a_whole(space, fail, blocks, size):
+    """The limit was for each block, and an error had none."""
+    connect(space, ODD)
+    space.policy = "never"
+    got = []
+
+    def script(messages, _tools):
+        got[:] = [m for m in messages if isinstance(m, ToolMessage)]
+        return AIMessage("done") if got else use("flood", {"blocks": blocks, "size": size, "fail": fail})
+
+    space.ask_with("go", ScriptedModel(script=script))
+    assert turn(space).status == "done"
+    if size:
+        assert 90_000 < len(got[0].text) < 101_000 and "(cut:" in got[0].text
+    assert len(str(got[0].content)) < 700_000 and got[0].status == ("error" if fail else "success")
+
+
+def test_a_long_error_message_is_cut():
+    blocks = agent._limited([agent._text("x" * 300_000)])
+    assert len(blocks[0].text) == agent.MAX_TEXT and "300,001" in blocks[1].text
+    picture = ImageContent(type="image", data="A" * 9_000_000, mime_type="image/png")
+    assert [b.type for b in agent._limited([picture] * 5)] == ["image", "image", "text"]

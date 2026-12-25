@@ -76,8 +76,9 @@ def _policy() -> None:
     if "policy" not in state:
         state.policy = space.policy
     about = (
-        "The mark comes from the server. A server can be wrong, or lie. "
-        "Choose Always ask for a server you do not trust."
+        "With Ask unless read only, a read only tool runs without a question, and it can still send data out, "
+        "for example in an address that it reads. The mark comes from the server, which can be wrong or lie. "
+        "Choose Always ask to see every call first."
     )
     st.selectbox(
         "Before a tool runs", list(POLICIES), format_func=POLICIES.get, key="policy", on_change=changed, help=about

@@ -16,7 +16,7 @@ from fastmcp.client.auth import OAuth
 from key_value.aio.stores.memory import MemoryStore
 from mcp.shared.auth import AuthorizationCodeResult
 
-from .security import Refused, Rules, check_url, client_factory, is_loopback_name
+from .security import Home, Refused, Rules, check_url, client_factory, is_loopback_name
 from .types import HttpServer
 
 CALLBACK_PORT = 33418  # used only with a client ID, because that address must be registered in advance
@@ -36,7 +36,7 @@ def check_sign_in_url(url: str) -> str:
 
 
 class SignIn(OAuth):
-    def __init__(self, server: HttpServer, rules: Rules, show: Callable[[str], Awaitable[None]]) -> None:
+    def __init__(self, server: HttpServer, rules: Rules, show: Callable[[str], Awaitable[None]], home: Home) -> None:
         if rules.shared:
             raise Refused("OAuth sign-in works only when the app runs on your own computer.")
         self._show = show
@@ -46,7 +46,7 @@ class SignIn(OAuth):
                 server.url,
                 client_name="MCP Playground",
                 token_storage=MemoryStore(),
-                httpx_client_factory=client_factory(rules, home=server.url),
+                httpx_client_factory=client_factory(rules, home=home),
                 client_id=server.client_id or None,
                 callback_port=CALLBACK_PORT if server.client_id else None,
                 callback_timeout=600,

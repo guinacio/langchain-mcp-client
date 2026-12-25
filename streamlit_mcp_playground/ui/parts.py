@@ -22,9 +22,8 @@ def question(ask: Ask) -> None:
     server = space.server(ask.server)
     if ask.kind == "approval":
         return view(render.approval(ask, server), f"ask-{ask.id}")
-    if ask.kind == "url":
-        waits = server is not None and server.status == "needs_sign_in" and ask.call_id is None
-        return view(render.visit(ask, server, sign_in=waits), f"ask-{ask.id}")
+    if ask.kind in {"url", "sign_in"}:
+        return view(render.visit(ask, server), f"ask-{ask.id}")
     with st.container(key=f"asked-{ask.id}"):
         view(render.asks_form(ask, server), f"ask-{ask.id}")
         found = forms.fields(ask.schema or {})
@@ -65,7 +64,7 @@ def panel() -> None:
         node = render.call_panel(call, space.server(call.server), state.tab, asking) if call else None
     else:
         server = space.server(key)
-        asked = (a for a in space.asks() if a.kind == "url" and a.server == key and a.call_id is None)
+        asked = (a for a in space.asks() if a.kind == "sign_in" and a.server == key)
         node = render.server_panel(server, next(asked, None)) if server else None
     if node is None:
         state.open = None

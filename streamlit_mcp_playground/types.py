@@ -147,7 +147,7 @@ class ModelStep:
 @dataclass(frozen=True)
 class Ask:
     id: str
-    kind: Literal["approval", "form", "url"]
+    kind: Literal["approval", "form", "url", "sign_in"]  # a server can cause "form" and "url", only the app "sign_in"
     server: str
     call_id: str | None
     message: str

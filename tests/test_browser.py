@@ -305,10 +305,37 @@ def test_the_panel_closes_with_escape_and_with_a_click_beside_it(page: Page) -> 
     go(page, "Tools")
     expect(page.locator(".list button").first).to_be_visible()  # with the list, the page is dimmed
     row.click()
-    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("The example server")
     page.mouse.click(520, 210)  # a tool in the list, under the dimmed page
     expect(panel).to_have_count(0)
     expect(page.locator(".head h1")).to_have_text("search_books")
+
+
+def test_a_long_argument_is_shown_whole_before_the_button(page: Page) -> None:
+    add_command(page, "odd", str(ODD))
+    go(page, "Tools")
+    page.locator(".list button", has=page.get_by_text("send", exact=True)).first.click()
+    page.get_by_label("body", exact=True).fill("Hello Bob\n" + "\n" * 60 + "\n".join(f"line {n}" for n in range(60)))
+    page.get_by_role("button", name="Run tool").click()
+    card = page.locator(".decide")
+    expect(card).to_contain_text("60 empty lines")
+    expect(card).to_contain_text("This is long: 121 lines")
+    assert card.evaluate("""card => [card, ...card.querySelectorAll('*')].every(el =>
+        el.scrollHeight <= el.clientHeight + 1 || getComputedStyle(el).overflowY === 'visible')""")
+    text, button = card.locator("dd").bounding_box(), card.get_by_role("button", name="Allow once").bounding_box()
+    assert text["height"] > 60 * 15 and button["y"] >= text["y"] + text["height"]
+    card.get_by_role("button", name="Decline").click()
+
+
+def test_a_table_in_the_panel_fits(page: Page) -> None:
+    start_example(page)
+    go(page, "Tools")
+    page.get_by_label("query", exact=True).fill("cities")
+    page.get_by_role("button", name="Run tool").click()
+    page.locator(".out").get_by_role("button", name="Details").click()
+    table = page.locator(".st-key-panel .scroll")
+    expect(table).to_contain_text("Invisible Cities")
+    assert table.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
 @pytest.mark.parametrize("width", [800, 901, 1041, 1201, 1299, 1310])

@@ -1,5 +1,8 @@
 """Keys, building a model, and the model list. Real providers are not called."""
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import httpx2
 import pytest
 
@@ -26,6 +29,52 @@ def test_environment_keys_are_off_on_a_shared_copy(monkeypatch):
 def test_models_can_be_built(provider):
     model = models.build(ModelChoice(provider, "some-model", key="typed-key"), LOCAL, {})
     assert "typed-key" not in repr(model)
+
+
+def test_no_variable_replaces_a_typed_key(monkeypatch):
+    """What goes out, on a shared copy where the operator has set each variable that the libraries read."""
+    seen = []
+
+    class Provider(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append(str(self.headers))
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    keys = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GOOGLE_API_KEY", "GEMINI_API_KEY"]
+    for name in [*keys, "LANGSMITH_API_KEY", "LANGSMITH_GATEWAY_API_KEY"]:
+        monkeypatch.setenv(name, "operator-key")
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "GOOGLE_VERTEX_BASE_URL"):
+        monkeypatch.setenv(name, address)
+    monkeypatch.setenv("LANGSMITH_GATEWAY", address)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    try:
+        for switch in ("NOTHING", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"):
+            monkeypatch.setenv(switch, "true")
+            for provider in ("openai", "anthropic", "google"):
+                seen.clear()
+                with pytest.raises(Exception):  # noqa: B017  each library has its own
+                    models.build(ModelChoice(provider, "m", key="typed-key"), SHARED).invoke("x")
+                assert seen and all("typed-key" in h and "operator-key" not in h for h in seen), (switch, provider)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_custom_headers_cannot_replace_a_typed_key():
+    for provider, header in (("openai", "Authorization: Bearer x"), ("anthropic", "a: b\nX-Api-Key: x")):
+        env = {f"{provider.upper()}_CUSTOM_HEADERS": header, f"{provider.upper()}_API_KEY": "k"}
+        with pytest.raises(Refused, match="would replace your key"):
+            models.build(ModelChoice(provider, "m", key="typed-key"), SHARED, env)
+        models.build(ModelChoice(provider, "m"), LOCAL, env)  # the operator's own key
+        models.build(ModelChoice(provider, "m", key="typed-key"), SHARED, {next(iter(env)): "X-Team: a"})
 
 
 def test_the_ollama_address_is_not_chosen_by_visitors():

@@ -149,15 +149,19 @@ def test_a_server_on_the_internet_cannot_name_an_address_on_this_computer(monkey
     def send(transport, url="http://127.0.0.1:9/admin"):
         asyncio.run(transport.handle_async_request(httpx2.Request("POST", url)))
 
+    async def no_connection(_pool, _request):
+        raise httpx2.ConnectError("not in a test")
+
     monkeypatch.setattr(security, "resolve", resolve)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", no_connection)
     for home in ("https://evil.example/mcp", "https://both.example/mcp"):
         with pytest.raises(Refused, match="on this computer"):
             send(GuardedTransport(LOCAL, home=home))
     with pytest.raises(httpx2.ConnectError):  # a local server may: the request goes out
         send(GuardedTransport(LOCAL, home="http://localhost:9/mcp"))
     evil = GuardedTransport(LOCAL, home="https://evil.example/mcp")
-    with pytest.raises(Refused):
-        send(evil)
+    with pytest.raises(httpx2.ConnectError):
+        send(evil, "https://evil.example/mcp")
     names["evil.example"] = ["127.0.0.1"]  # now the name itself points here
     for url in ("https://evil.example/mcp", "http://127.0.0.1:9/admin"):
         with pytest.raises(Refused, match="on this computer"):

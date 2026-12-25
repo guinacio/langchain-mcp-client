@@ -209,7 +209,7 @@ def test_oauth_from_start_to_end(space, http_server):
     url = http_server(str(SERVERS / "signin.py"))
     space.add(HttpServer("private", url, "oauth"))
     ask = until(space.asks)[0]
-    assert (ask.kind, space.server("private").status) == ("url", "needs_sign_in")
+    assert (ask.kind, space.server("private").status) == ("sign_in", "needs_sign_in")
     assert ask.url.startswith(url.removesuffix("/mcp") + "/authorize?")
     assert "code_challenge=" in ask.url
     page = httpx2.get(ask.url, follow_redirects=True)  # what the browser of the person does

@@ -33,6 +33,8 @@ def server_dialog() -> None:
 
 
 def _server() -> None:
+    if not state.adding:  # it is closing
+        return None
     space = workspace()
     if state.adding == "import":
         return _import()

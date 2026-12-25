@@ -150,10 +150,12 @@
 .mcp .decide footer { display: flex; align-items: center; gap: 8px; }
 .mcp .decide .link { margin-left: auto; }
 
-.mcp .decide .fields { max-height: 40vh; overflow-y: auto; }
+/* No height limit here: a box that scrolls could hide a part of what is allowed. */
+.mcp .gap { display: inline-block; padding: 0 8px; border-radius: 6px; font-size: 12px; font-style: normal; font-weight: 500; color: var(--soft); background: var(--card); }
+.mcp .decide .long-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-weight: 600; }
 .mcp .decide .fields dd { white-space: pre-wrap; }
-.mcp .decide .line { margin: 12px 0 6px; padding: 8px 12px; border-radius: var(--r-in); background: var(--well); font: 400 12.5px/20px var(--mono); overflow-wrap: anywhere; }
-.mcp .decide .line + .quiet { margin-bottom: 12px; }
+.mcp :is(.decide, aside) .line { margin: 12px 0 6px; padding: 8px 12px; border-radius: var(--r-in); background: var(--well); font: 400 12.5px/20px var(--mono); overflow-wrap: anywhere; }
+.mcp :is(.decide, aside) .line + .quiet { margin-bottom: 12px; }
 .mcp .chip.bad svg { color: inherit; }
 
 .mcp .fields dt { font: 400 12.5px/20px var(--mono); color: var(--soft); }
@@ -167,7 +169,8 @@
 .mcp .attached button svg { width: 14px; height: 14px; }
 
 /* Results */
-.mcp .scroll { overflow-x: auto; }
+/* The shadow at an edge says that the table goes on there. */
+.mcp .scroll { --shade: light-dark(rgb(18 48 48 / 0.22), rgb(0 0 0 / 0.6)); overflow-x: auto; scrollbar-width: thin; background: linear-gradient(to right, var(--card) 40%, transparent) left / 36px 100% no-repeat local, linear-gradient(to left, var(--card) 40%, transparent) right / 36px 100% no-repeat local, linear-gradient(to right, var(--shade), transparent) left / 12px 100% no-repeat, linear-gradient(to left, var(--shade), transparent) right / 12px 100% no-repeat; }
 .mcp table { width: 100%; border-collapse: collapse; margin: 0; font-size: 13.5px; }
 .mcp :is(th, td) { padding: 6px 12px 6px 0; border: 0; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mcp th { padding-top: 0; border-top: 0; font: 400 12px/18px var(--mono); color: var(--soft); }
@@ -199,6 +202,8 @@
 .mcp aside .fields > div:first-child { border: 0; }
 .mcp aside table { font-size: 13px; }
 .mcp aside :is(th, td) { padding-right: 10px; }
+.mcp aside td.txt { white-space: normal; overflow-wrap: break-word; }
+.mcp aside .scroll td.long { min-width: 0; overflow-wrap: break-word; }
 .mcp :is(aside, .out) td.long { min-width: 180px; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
 .mcp .seg { display: flex; margin: 16px 0 8px; padding: 3px; border-radius: 999px; background: var(--well); }
 .mcp .seg button { flex: 1; height: 26px; border-radius: 999px; text-align: center; font-weight: 600; font-size: 13.5px; color: var(--soft); }

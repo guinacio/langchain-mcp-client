@@ -34,7 +34,8 @@ with warnings.catch_warnings():
     from langchain.mcp import as_langchain_tool
 
 MAX_STEPS = 60  # model and tool steps in one turn
-MAX_TEXT = 100_000  # characters of one result that the model gets
+MAX_TEXT = 100_000  # characters of one result, or of one error, that the model gets
+MAX_PICTURES = 20_000_000  # characters of base64 in one result
 _running: ContextVar[Running] = ContextVar("running")
 
 
@@ -84,12 +85,16 @@ class _Recorder:
         running = _running.get()
         result = await self._connection.call(running, self._update)
         if result is None:
-            return mcp.CallToolResult(content=[_text(running.call.error or "The call failed.")], is_error=True)
+            return mcp.CallToolResult(
+                content=_limited([_text(running.call.error or "The call failed.")]), is_error=True
+            )
         structured = result.structured_content
         content = [_for_model(block) for block in result.content]
         if not content and structured is not None:  # the model reads only the content
             content = [_for_model(_text(json.dumps(structured, ensure_ascii=False)))]
-        return mcp.CallToolResult(content=content, structured_content=structured, is_error=bool(result.is_error))
+        return mcp.CallToolResult(
+            content=_limited(content), structured_content=structured, is_error=bool(result.is_error)
+        )
 
 
 def _text(text: str) -> mcp.TextContent:
@@ -98,8 +103,6 @@ def _text(text: str) -> mcp.TextContent:
 
 def _for_model(block: Any) -> Any:
     """What the model gets. Links stay text, because a provider could fetch them."""
-    if isinstance(block, mcp.TextContent) and len(block.text) > MAX_TEXT:
-        return _text(block.text[:MAX_TEXT] + f"\n(cut, {len(block.text)} characters in total)")
     if isinstance(block, mcp.ResourceLink):
         return _text(f"Link: {block.title or block.name} {block.uri}")
     if isinstance(block, mcp.AudioContent):
@@ -111,6 +114,26 @@ def _for_model(block: Any) -> Any:
         if not (inner.mime_type or "").startswith("image/"):
             return _text(f"(file {inner.uri} of type {inner.mime_type}, shown to the person only)")
     return block
+
+
+def _limited(blocks: list[Any]) -> list[Any]:
+    """Cut the result as a whole. A server can send any number of blocks."""
+    kept: list[Any] = []
+    text = pictures = 0
+    for block in blocks:
+        if isinstance(block, mcp.TextContent):
+            room = MAX_TEXT - text
+            text += len(block.text) + 1  # an empty block counts too
+            if room > 0:
+                kept.append(block if len(block.text) <= room else _text(block.text[:room]))
+        else:
+            data = getattr(block, "data", None) or getattr(getattr(block, "resource", None), "blob", "")
+            pictures += len(data) + 1000
+            if pictures <= MAX_PICTURES:
+                kept.append(block)
+    if text > MAX_TEXT + 1 or pictures > MAX_PICTURES:
+        kept.append(_text(f"(cut: this result has {len(blocks)} parts and {text:,} characters of text)"))
+    return kept
 
 
 class Trace(AgentMiddleware):

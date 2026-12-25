@@ -18,7 +18,9 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 ## Left
 
 - The owner looks at it. Then it can replace `main`.
-- Not tried by anyone: the four providers with real keys, OAuth with a real provider, and Windows and macOS by hand. On these two systems only the tests of the workflow run.
+- Tried by the owner on Windows: the tests, and one full turn with Anthropic (`claude-haiku-4-5`, a tool call and an approval, 2026-12-25).
+- Not tried by anyone: OpenAI, Google and Ollama with a real key or model, OAuth with a real provider, and macOS by hand.
+- Open question for the owner: should **Always ask** be the default? A read only tool runs without a question and can still send data out. The README and the help text say so now.
 
 ## Decided during the build
 
@@ -61,6 +63,12 @@ What the plan did not say, or what changed.
 | `ui/view.py` puts back an empty state when Streamlit has a click but lost the element. | A click in the middle of a run ended in an error page. This uses public functions, but it depends on how Streamlit keeps its state. A browser test covers it. |
 | Buttons go through `pressed()` in `ui/session.py`, not `if st.button(...)`. | When another click stopped the run, the first click did nothing. It happened under load, also in the workflow. |
 | A watchdog in `view.js` asks for a new run when the marks of the repeating part stop. | Streamlit can lose the timer of a fragment when a click arrives at a bad moment. The page then stood still, and the session would have ended. |
+| Windows: an argument with one of `& \| < > ^ % " !` or a line break is refused when the command is a `.cmd` or `.bat` file, such as `npx`. | Windows runs these through `cmd.exe`, which can read a part of the argument as another command. Quoting for it is not reliable. |
+| An approval has no box that scrolls. It names runs of 3 or more empty lines and of 40 or more spaces, and says when the text is long. | Text could hide below the edge of the box, right above **Allow once**. |
+| Questions have a fourth kind, `sign_in`, next to the three of plan 7.2. Only the app makes it. | Any server could get a sign-in button. |
+| `Home` decides from the lookup of the first request to the server, one for each connection and its sign-in. A name that later changes between this computer and another place is refused. | Two lookups could give two answers. |
+| The 100,000 characters that a model gets count for the whole result, also for an error. Pictures have 20 million characters of base64. | The limit was for each block. |
+| A typed key is refused when `OPENAI_CUSTOM_HEADERS` or `ANTHROPIC_CUSTOM_HEADERS` has a key. Google never uses Vertex AI. | These variables replaced the typed key with the key of the operator. |
 
 ## Reviews
 
@@ -77,10 +85,13 @@ The regression tests are in `tests/test_review.py`, `tests/test_pages.py` and `t
 
 Then other agents tried each fix again. They found places where a fix held only in part, and one new fault: a broken tool call without an ID stopped the chat for good. In the page, a second click on a card could end in an error, and Export covered the tabs at some widths. These are fixed too, with tests.
 
+After that, the owner and another reviewer found seven more points and a test that failed on Windows. Six points are fixed with tests. The seventh is the open question above.
+
 ## Known limits
 
 - A question that you did not send is lost when you go to another page. Streamlit does not tell the app what is in the message box.
 - Once in many test runs, a click on a row of the trace did nothing while an answer was arriving. In 576 more clicks under load it did not happen again, so the cause is not known. A second click works.
+- With `OPENAI_ORG_ID` or `OPENAI_PROJECT_ID` set, the OpenAI library sends them also with a typed key. OpenAI may then refuse the key.
 - Behind a reverse proxy, the proxy must pass on the `Host` header, or the app refuses the page.
 - An older server can ask a question without saying for which call. With two calls at once, that question stays open until both end.
 - When an HTTP server stops, its status stays "Connected" until the next call. The call then shows the error.

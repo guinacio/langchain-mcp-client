@@ -44,7 +44,7 @@ Choose a model at the bottom left.
 
 A key that you type stays in memory until the session ends.
 
-The four providers have not been tried with real keys yet. The tests use a scripted model and a small stand-in for the provider addresses.
+Anthropic was tried with a real key: one full turn with a tool call and an approval, with `claude-haiku-4-5` on Windows, on 2026-12-25. OpenAI, Google and Ollama have not been tried yet. The tests use a scripted model and a small stand-in for the provider addresses.
 
 ## Servers
 
@@ -73,7 +73,7 @@ Read this before you let other people use your copy.
 - A reverse proxy in front of the app must pass on the `Host` header. The app compares it with the address of the page.
 - Addresses on a private network are refused until you set `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1`.
 - "Read only" is what the server says about its own tool. The app cannot check it. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
-- Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call is your protection.
+- Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call protects you only where there is one. With **Ask unless read only**, which is the default, a tool marked read only runs without a question. Such a tool can still send data out, for example a tool that reads a web address: the data can be in the address. Choose **Always ask** to see every call before it runs.
 - Texts from servers are shown as text, never as HTML. Images in answers of a model become links, so that they do not load by themselves.
 
 ## What it does not do

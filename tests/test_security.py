@@ -1,7 +1,8 @@
 """The rules for commands, URLs, secrets and approval."""
 
 import asyncio
-import ssl
+import sys
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -10,6 +11,10 @@ from streamlit_mcp_playground import security
 from streamlit_mcp_playground.oauth import check_sign_in_url
 from streamlit_mcp_playground.security import Refused, Rules
 from streamlit_mcp_playground.types import HttpServer, StdioServer, ToolInfo
+
+from .conftest import connect, until
+
+ODD = Path(__file__).parent / "servers" / "odd.py"
 
 LOCAL = Rules.read("localhost", ["localhost", "127.0.0.1"], {})
 SHARED = Rules.read("0.0.0.0", ["localhost"], {})
@@ -70,6 +75,40 @@ def test_arguments_are_split_without_a_shell():
     )
     with pytest.raises(Refused):
         security.split_args("'open", windows=False)
+
+
+NPX = r"C:\Program Files\nodejs\npx.CMD"
+
+
+@pytest.mark.parametrize("bad", ["a=1&echo>x", "a|b", "<a", "a>b", "^1.0", "%PATH%", 'a"b', "wow!", "a\nb", "a\rb"])
+def test_a_batch_file_gets_no_argument_that_cmd_could_run(monkeypatch, bad):
+    """Windows runs npx.cmd through cmd.exe, which can take a part of an argument as another command."""
+    monkeypatch.setattr(security, "get_windows_executable_command", lambda name: {"npx": NPX}.get(name, name))
+    for command in ("npx", "run.bat", "run.cmd. ", "RUN.CMD"):
+        server = StdioServer("a", command, ("-y", bad))
+        with pytest.raises(Refused, match=r"cmd\.exe"):
+            security.check_command(server, LOCAL, {security.fingerprint(server)}, windows=True)
+        security.check_command(server, LOCAL, {security.fingerprint(server)}, windows=False)
+    for server in (
+        StdioServer("a", "npx", ("-y", "@scope/server", r"C:\My Files")),
+        StdioServer("a", "uvx.exe", (bad,)),
+    ):
+        security.check_command(server, LOCAL, {security.fingerprint(server)}, windows=True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe is only on Windows")
+def test_a_real_batch_file(space, tmp_path):
+    (tmp_path / "server.cmd").write_text(f'@"{sys.executable}" "{ODD}"\n')
+    command = str(tmp_path / "server.cmd")
+    connect(space, StdioServer("good", command, ("https://x.example/mcp?a=1",), cwd=str(tmp_path)))
+    bad = StdioServer("bad", command, ("https://x.example/mcp?a=1&echo>marker.txt",), cwd=str(tmp_path))
+    space.confirm(bad)
+    try:
+        with pytest.raises(Refused, match=r"cmd\.exe"):
+            space.add(bad)
+            until(lambda: space.server("bad").status != "connecting")
+    finally:
+        assert not (tmp_path / "marker.txt").exists()
 
 
 def test_environment_has_only_named_variables():
@@ -150,8 +189,8 @@ def test_numbers_that_mean_loopback_are_seen():
         send("http://2130706433:1/", SHARED)
 
 
-async def _tiny_server(handler, ssl_context=None):
-    server = await asyncio.start_server(handler, "127.0.0.1", 0, ssl=ssl_context)
+async def _tiny_server(handler):
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
     return server, server.sockets[0].getsockname()[1]
 
 
@@ -184,23 +223,64 @@ def test_the_checked_address_is_used_and_the_name_is_kept(monkeypatch):
 
 
 def test_tls_checks_the_name_not_the_address(monkeypatch):
+    """The first message of TLS has the name in plain text. An address would be there as text too, or not at all."""
     seen = []
 
     async def lookup(_host, _port):
         return ["127.0.0.1"]
 
+    async def handler(reader, writer):
+        head = await reader.readexactly(5)  # type, version, length
+        seen.append(head + await reader.readexactly(int.from_bytes(head[3:])))
+        writer.close()
+
     monkeypatch.setattr(security, "resolve", lookup)
 
     async def go():
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.set_servername_callback(lambda _s, name, _c: seen.append(name))
-        server, port = await _tiny_server(lambda _r, w: w.close(), context)
+        server, port = await _tiny_server(handler)
         async with server, security.client_factory(LOCAL)() as client:
             with pytest.raises(httpx2.ConnectError):
                 await client.get(f"https://name.example:{port}/")
 
     asyncio.run(go())
-    assert seen == ["name.example"]
+    assert len(seen) == 1 and seen[0][0] == 22  # a handshake
+    assert b"name.example" in seen[0] and b"127.0.0.1" not in seen[0]
+
+
+@pytest.mark.parametrize("first", ["127.0.0.1", "93.184.215.14"])
+def test_a_name_that_changes_between_here_and_the_internet_is_refused(monkeypatch, first):
+    """The rule and the connection looked the name up separately, and the first answer counted for good."""
+    now, lookups = [first], []
+
+    async def lookup(host, _port):
+        lookups.append(host)
+        return ["127.0.0.1"] if host == "localhost" else now[:1]
+
+    async def no_connection(_pool, _request):
+        raise httpx2.ConnectError("not in a test")
+
+    monkeypatch.setattr(security, "resolve", lookup)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", no_connection)
+
+    async def go():
+        home = security.Home("https://a.example/mcp")
+        # The server and its sign-in have two clients. Both use the same decision.
+        async with (
+            security.client_factory(LOCAL, home=home)() as client,
+            security.client_factory(LOCAL, home=home)() as sign_in,
+        ):
+            with pytest.raises(Refused, match="on this computer"):  # nothing is known about the server yet
+                await sign_in.get("http://localhost:9/metadata")
+            lookups.clear()
+            with pytest.raises(httpx2.ConnectError):
+                await client.get("https://a.example/mcp")
+            assert lookups == ["a.example"]
+            now[0] = "93.184.215.14" if first == "127.0.0.1" else "127.0.0.1"
+            for one in (client, sign_in):
+                with pytest.raises(Refused, match="changed between"):
+                    await one.get("https://a.example/mcp")
+
+    asyncio.run(go())
 
 
 def test_a_redirect_is_not_followed_by_itself():

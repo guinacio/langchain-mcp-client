@@ -29,7 +29,7 @@ from . import convert
 from .asks import Asks
 from .clock import Clock
 from .oauth import SignIn
-from .security import Refused, Rules, check_url, client_factory, environment, redact, token_auth
+from .security import Home, Refused, Rules, check_url, client_factory, environment, redact, token_auth
 from .types import Ask, Fetch, ServerView, StdioServer, ToolCall
 
 CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
@@ -153,11 +153,12 @@ class Connection:
                 log_file=self._log,
             )
         check_url(server.url)
-        auth = SignIn(server, self._rules, self._show_sign_in) if server.auth == "oauth" else None
+        home = Home(server.url)
+        auth = SignIn(server, self._rules, self._show_sign_in, home) if server.auth == "oauth" else None
         return StreamableHttpTransport(
             server.url,
             auth=auth or token_auth(server, self._secret),
-            httpx_client_factory=client_factory(self._rules, self._note_status, server.url),
+            httpx_client_factory=client_factory(self._rules, self._note_status, home),
             max_sse_event_size=MAX_EVENT,
         )
 
@@ -278,7 +279,7 @@ class Connection:
             with self._clock.paused():
                 # The person opens the page and signs in. The callback ends the wait. An answer means "cancel".
                 await self._asks.ask(
-                    Ask(self._asks.new_id(), "url", name, None, f"{name} asks you to sign in.", url=url)
+                    Ask(self._asks.new_id(), "sign_in", name, None, f"{name} asks you to sign in.", url=url)
                 )
             self._give_up("You cancelled the sign-in.")
         finally:

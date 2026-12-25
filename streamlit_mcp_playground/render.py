@@ -442,16 +442,51 @@ def whole(arguments: dict[str, Any]) -> Node:
     def one(value: Any) -> str:
         return visible(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str))
 
-    rows = tuple(h("div", {}, h("dt", {}, visible(k)), h("dd", {}, one(v))) for k, v in arguments.items())
-    return h("dl", {"class": "fields"}, rows) if rows else h("p", {"class": "quiet"}, "Without arguments")
+    if not arguments:
+        return h("p", {"class": "quiet"}, "Without arguments")
+    texts = [(visible(key), one(value)) for key, value in arguments.items()]
+    rows = tuple(h("div", {}, h("dt", {}, key), h("dd", {}, _gaps(text))) for key, text in texts)
+    lines = sum(text.count("\n") + 1 for _, text in texts)
+    size = sum(len(key) + len(text) for key, text in texts)
+    note = None
+    if lines > LONG_LINES or size > LONG_TEXT:
+        about = f"This is long: {many(lines, 'line')}, {size:,} characters. The buttons are below the end of it."
+        note = h("p", {"class": "long-note"}, icon("destroy"), about)
+    return h("div", {}, note, h("dl", {"class": "fields"}, rows))
 
 
-def visit(ask: Ask, view: ServerView | None, sign_in: bool) -> Node:
-    """A page that a server wants the person to open. The app shows the full address and never opens it."""
-    url = ask.url or ""
-    shown = visible(url)
+LONG_LINES, LONG_TEXT = 12, 800  # from here on, a question says how long its arguments are
+_GAP = re.compile(r"^(?:[ \t]*\n){3,}|[ \t]{40,}", re.MULTILINE)
+
+
+def _gaps(text: str) -> tuple[Node | str, ...]:
+    """Say how long an empty stretch is, instead of showing it. What comes after it could be missed."""
+    parts: list[Node | str] = []
+    end = 0
+    for found in _GAP.finditer(text):
+        lines = found[0].count("\n")
+        parts += [text[end : found.start()]] if found.start() > end else []
+        parts.append(h("i", {"class": "gap"}, f"{lines} empty lines" if lines else f"{len(found[0])} spaces"))
+        end = found.end()
+        if lines and end < len(text):
+            parts.append("\n")
+    return (*parts, text[end:]) if end < len(text) or not parts else tuple(parts)
+
+
+def _address(ask: Ask) -> tuple[Node, Node]:
+    """The full address that a button opens, with the host in bold."""
+    shown = visible(ask.url or "")
     found = re.match(r"(https?://)([^/?#]*)(.*)", shown, re.DOTALL | re.IGNORECASE)
     start, host, rest = found.groups() if found else ("", shown, "")
+    return (
+        h("p", {"class": "line"}, start, h("b", {}, host), rest),
+        h("p", {"class": "quiet"}, "Check the name in bold. The page opens in a new tab."),
+    )
+
+
+def visit(ask: Ask, view: ServerView | None) -> Node:
+    """A page that a server wants the person to open. The app shows the full address and never opens it."""
+    sign_in = ask.kind == "sign_in"
     opened = None if sign_in else ["answer", ask.id, "accept"]
     return h(
         "section",
@@ -462,12 +497,11 @@ def visit(ask: Ask, view: ServerView | None, sign_in: bool) -> Node:
             tile(view),
             h("div", {}, h("h3", {}, "Sign in?" if sign_in else "Open a page?"), h("p", {}, clip(ask.message, 1000))),
         ),
-        h("p", {"class": "line"}, start, h("b", {}, host), rest),
-        h("p", {"class": "quiet"}, "Check the name in bold. The page opens in a new tab."),
+        *_address(ask),
         h(
             "footer",
             {},
-            h("a", {"class": "btn primary", "href": url, "act": opened}, "Open page"),
+            h("a", {"class": "btn primary", "href": ask.url or "", "act": opened}, "Open page"),
             button("btn", ["answer", ask.id, "cancel" if sign_in else "decline"], "Cancel" if sign_in else "Decline"),
         ),
     )
@@ -602,6 +636,7 @@ def server_panel(view: ServerView, sign_in: Ask | None = None) -> Node:
             view.status,
         ),
         h("pre", {"class": "text bad"}, clip(view.error, 2000)) if view.error else None,
+        *(_address(sign_in) if sign_in else ()),
         h("a", {"class": "btn primary", "href": sign_in.url}, "Open sign-in page") if sign_in else None,
         button("btn primary", ["edit", name], "Sign in") if view.status == "needs_sign_in" and not sign_in else None,
         h("h3", {}, "Settings"),

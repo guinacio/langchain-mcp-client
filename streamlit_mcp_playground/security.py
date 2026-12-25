@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
+from mcp.os.win32.utilities import get_windows_executable_command
 
 from .types import HttpServer, Policy, StdioServer, ToolInfo, ToolKind
 
@@ -108,7 +109,27 @@ def fingerprint(server: StdioServer) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
-def check_command(server: StdioServer, rules: Rules, confirmed: set[str]) -> None:
+def check_batch(server: StdioServer) -> None:
+    """Windows runs .cmd and .bat files, such as npx, through cmd.exe, and that reads some characters as commands.
+
+    Quotes do not reliably stop it, so such an argument is refused. The file is found as the MCP library finds it.
+    """
+    target = get_windows_executable_command(server.command)
+    if not target.rstrip(" .").lower().endswith((".cmd", ".bat")):  # Windows ignores dots and spaces at the end
+        return
+    for part in (target, *server.args):
+        if found := sorted(set(re.findall(r'[&|<>^%"!\r\n]', part))):
+            names = " ".join("line break" if c in "\r\n" else c for c in found)
+            raise Refused(
+                f"On Windows, {server.command} starts through cmd.exe, which can read a part of an argument as another "
+                f"command. This one has characters that are not allowed there ({names}): {part[:80]!r}. "
+                "Leave them out, or start the program itself, for example node with the path of its script."
+            )
+
+
+def check_command(
+    server: StdioServer, rules: Rules, confirmed: set[str], windows: bool = sys.platform == "win32"
+) -> None:
     if not rules.allow_stdio:
         raise Refused("Commands are off, because other computers can reach this app.")
     if not server.command.strip():
@@ -120,6 +141,8 @@ def check_command(server: StdioServer, rules: Rules, confirmed: set[str]) -> Non
             raise Refused(f"{name!r} is not a variable name. Enter names only, not values.")
     if server.cwd and not os.path.isdir(server.cwd):
         raise Refused("That folder does not exist.")
+    if windows:
+        check_batch(server)
     if fingerprint(server) not in confirmed:
         raise Refused("This command has not been confirmed.")
 
@@ -218,23 +241,27 @@ async def resolve(host: str, port: int) -> list[str]:
 
 
 class Home:
-    """The address that a person entered. Whether it is on this computer is decided once, at the first look.
+    """The address that a person entered, and whether it is on this computer. One for each connection.
 
-    Later the name could point to another place, and then it must not reach this computer.
+    That is decided from the addresses that the first request connects to. A name that later changes between this
+    computer and another place is refused, because then a server on the internet could reach this computer.
     """
 
     def __init__(self, url: str) -> None:
-        self._url = httpx2.URL(url) if url else None
-        self._outside: bool | None = None
+        self._host = httpx2.URL(url).host if url else None
+        self._outside = False if self._host is None or is_loopback_name(self._host) else None
 
-    async def on_internet(self) -> bool:
-        if self._url is None:
-            return False
-        if self._outside is None:
-            port = self._url.port or (443 if self._url.scheme == "https" else 80)
-            found = await resolve(self._url.host, port)
-            self._outside = not all(_inner(ipaddress.ip_address(a)).is_loopback for a in found)
-        return self._outside
+    def is_outside(self, host: str, addresses: list[str]) -> bool:
+        """`addresses` are the ones that the request to `host` is about to use."""
+        if host == self._host:
+            outside = not all(_inner(ipaddress.ip_address(a)).is_loopback for a in addresses)
+            if self._outside is None:
+                self._outside = outside
+            if self._outside != outside:
+                raise Refused(
+                    f"The name {host} changed between an address on this computer and one outside. That is not allowed."
+                )
+        return self._outside is not False  # before the first request to the server itself, nothing here is reachable
 
 
 class BadAnswer(Refused, httpx2.StreamError):
@@ -259,8 +286,8 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
         url = request.url
         check_url(str(url))
         port = url.port or (443 if url.scheme == "https" else 80)
-        from_internet = await self._home.on_internet()
         addresses = await resolve(url.host, port)
+        from_internet = self._home.is_outside(url.host, addresses)
         for address in addresses:
             check_address(address, url.scheme, self._rules, from_internet)
         key = (url.scheme, url.host, port)
@@ -322,10 +349,10 @@ class _Packed(_Limited):
         yield b""
 
 
-def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None, home: str = ""):
+def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None, home: Home | str = ""):
     """What FastMCP calls to make its HTTP client, for the server and for OAuth."""
 
-    start = Home(home)
+    start = home if isinstance(home, Home) else Home(home)
 
     def factory(headers=None, timeout=None, auth=None, **_: Any) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(
