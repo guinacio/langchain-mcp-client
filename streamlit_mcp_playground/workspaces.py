@@ -241,6 +241,7 @@ class Workspace:
 
     def remove(self, name: str) -> None:
         self.disconnect(name)
+        self.shelf.forget(name, removed=True)
         self._idle.pop(name, None)
         self._secrets.pop(name, None)
         if name in self._order:
@@ -335,7 +336,7 @@ class Workspace:
 
     def offered_skills(self) -> list[tuple[str, SkillInfo]]:
         """The skills that the model is told about with the next question."""
-        return SkillTools(lambda: self._connections, self.shelf).offered
+        return SkillTools(lambda: self._connections, self.shelf).told
 
     def set_skill(self, server: str, uri: str, on: bool) -> None:
         """Whether the model may use this skill. Off also ends what was allowed and loaded."""
@@ -362,7 +363,8 @@ class Workspace:
         file = skills.resolve(info, path) if info else None
         if info is None or file is None:
             raise Refused("The server does not list this file any more.")
-        return self._fetch(server, f"{uri} {file.path}", lambda c, f, save: c.skill_file(f, info, file, save))
+        label = f"{skills.named(file.path)} of the skill {info.name}"
+        return self._fetch(server, label, lambda c, f, save: c.skill_file(f, info, file, save))
 
     def answer(self, answer: Answer) -> bool:
         async def work() -> bool:

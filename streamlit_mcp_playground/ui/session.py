@@ -9,7 +9,7 @@ from typing import Any
 
 import streamlit as st
 
-from .. import render
+from .. import render, skills
 from ..security import Refused, Rules
 from ..types import Answer, HttpServer, ModelChoice, Policy, Server, ToolInfo
 from ..workspaces import Runtime, Workspace, browser_example
@@ -148,7 +148,10 @@ def _skill(server: str, uri: str) -> None:
 def _skill_file(server: str, uri: str, path: str) -> None:
     """Read one file of a skill for the person."""
     state.skill, state.skill_file = (server, uri), path
-    state.last["skill", server, uri] = refused(lambda: workspace().read_skill_file(server, uri, path))
+    info = workspace().skill(server, uri)
+    fetch = refused(lambda: workspace().read_skill_file(server, uri, path))
+    # The read is for this file of this entry. When the server changes the skill, the page does not show it any more.
+    state.last["skill", server, uri] = (fetch, path, skills.key(info) if info else "")
 
 
 def _see_skill(server: str, uri: str) -> None:

@@ -138,7 +138,10 @@ More rules:
 - Hidden characters (bidi marks, zero width, control) are made visible for the person and for the model, with the same function.
 - `allowed-tools` in a skill is ignored. A skill never changes when a tool call is asked for.
 - A skill with `"resources": "dynamic"` is listed, but cannot be loaded. There is nothing to check its files against.
-- Limits: 512 files and 16 MiB in one skill (the spec asks a host to accept that much), 500 skills of one server, 100,000 characters of one file for the model.
+- Limits: 512 files and 16 MiB in one skill (the spec asks a host to accept that much), 500 skills of one server, 100,000 characters of one file for the model, 1,000 characters for an address, 262,144 characters for one entry.
+- The list for the model has at most 50 skills and 30,000 characters. The servers take turns in it, so one server cannot fill it.
+- A skill that is switched off stays off when the server connects again. It ends when the server is removed.
+- An error text of the server for a file is shown to the person, on one line. The model gets a fixed sentence.
 - The app does not run anything from a skill. It has no tool that runs code. A script in a skill is a file that the model can read.
 
 ### 5.4 Where it lives
@@ -181,6 +184,28 @@ Left out, on purpose:
 - `resources/directory/read`. The entry already lists every file.
 - A model cannot load a skill that no list has. A person can add it by its address. Then the model can.
 - Subscriptions to a skill. The list is read again when the server says that its resources changed, and on "Refresh".
+
+### 5.7 What the review found
+
+A separate reviewer attacked commit `a4a4a73` with its own hostile server. It reproduced 13 problems. None let the text of a skill reach the model before the person allowed it. I checked each one.
+
+| # | Finding | Result |
+|---|---|---|
+| 1 | After approval, the error text of `resources/read` reached the model. A server could write anything there. | Fixed. The model gets a fixed sentence. Test. |
+| 2 | Paths of files went into messages with line breaks and hidden characters. | Fixed. One line, cut, hidden characters shown. Test. |
+| 3 | The result of `read_skill` had no limit: 5.9 million characters with long file addresses. | Fixed. Limits for an address and for an entry. Test. |
+| 4 | A server tool named `read_skill` could not be called when no skill was on offer. | Fixed. Test. |
+| 5 | A reconnect turned a switched-off skill on again. | Fixed. Test. |
+| 6 | Switching a skill off during its read still delivered it. | Fixed. Checked again after the read. Test. |
+| 7 | The Chat page read the table of connections while the loop changed it. | Fixed. It reads a copy. |
+| 8 | A read of a 16 MiB file by the person held up the loop for 4 s. | Fixed. The page gets at most 100,000 characters. |
+| 9 | The content of `resources/read` is held in memory before its size is checked. | Not fixed. The client library reads a whole message. The same holds for every tool result in v2. |
+| 10 | One server could fill the list for the model, and the Chat page gave a wrong number. | Fixed. Servers take turns, and the page counts what the model gets. Test. |
+| 11 | A loaded skill that left the list could still be read by the model. | Fixed. Test. |
+| 12 | A look-up of a listed skill marked it "found by its address". | Fixed. Test. |
+| 13 | The Skills page kept showing an old read after the skill changed. | Fixed. Test. |
+
+One point of the spec is open. It asks a host to keep an approval before "code-execution" tool calls while a skill is in use. This app has no tool of its own that runs code. A tool of a connected server follows the setting "Before a tool runs". With "Never ask" it runs without a question, also after a skill was loaded. See decision 10.
 
 ## 6. Tasks
 
@@ -368,4 +393,5 @@ Each pull request: ruff and all tests green, new tests for hostile input, a run 
 | 6 | MCP Apps: accept that there are no apps without a second origin, and none on a host where we cannot open one? | Yes. The other choice is not safe. |
 | 7 | MCP Apps: the inner frame has no `allow-same-origin`, so apps that need storage do not work. | Accept. |
 | 8 | MCP Apps: one click before a view starts. | Yes. |
+| 10 | Skills: with "Never ask", should the app ask again before each tool that is not read only, as soon as a skill is loaded in the chat? | Yes would be the strict reading of the spec. Today it does not. It is a small change. |
 | 9 | MCP Apps: with "Never ask", a view calls tools of its server without a question, like the model. | This is the rule as the owner gave it. A stricter rule for apps is possible. |

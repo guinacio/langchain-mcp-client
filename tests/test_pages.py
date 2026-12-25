@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from streamlit_mcp_playground import forms, models, render
+from streamlit_mcp_playground import forms, models, render, skills
 from streamlit_mcp_playground.security import Refused
 from streamlit_mcp_playground.types import Answer, Ask, ModelChoice, StdioServer
 from streamlit_mcp_playground.ui import form, session, view
@@ -446,7 +446,8 @@ def show_file(page, server: str, uri: str, path: str) -> None:
     """What a click on a file of a skill does."""
     fetch = page.space.read_skill_file(server, uri, path)
     until(lambda: page.space.fetched(fetch).status != "running")
-    page.run(skill=(server, uri), skill_file=path, last={("skill", server, uri): fetch})
+    key = skills.key(page.space.skill(server, uri))
+    page.run(skill=(server, uri), skill_file=path, last={("skill", server, uri): (fetch, path, key)})
 
 
 def test_the_skills_page_lists_a_skill_and_shows_a_file(page):
@@ -460,6 +461,19 @@ def test_the_skills_page_lists_a_skill_and_shows_a_file(page):
     show_file(page, "library", "skill://late-return/SKILL.md", "references/fees.md")
     assert "Fees for a late return" in page.text("fetched")
     assert "Skills 1" in page.text("nav")
+
+
+def test_an_old_read_is_not_shown_for_another_file_or_a_changed_skill(page):
+    connect(page.space)
+    uri = "skill://late-return/SKILL.md"
+    page.run(goto="skills")
+    show_file(page, "library", uri, "references/fees.md")
+    assert "Fees for a late return" in page.text("fetched")
+    last = page.test.session_state["last"]["skill", "library", uri]
+    page.run(skill_file=None)  # the skill was selected again
+    assert "fetched" not in page.trees
+    page.run(skill_file="references/fees.md", last={("skill", "library", uri): (last[0], last[1], "another entry")})
+    assert "fetched" not in page.trees
 
 
 def test_the_switch_of_a_skill_changes_what_the_model_is_told(page):

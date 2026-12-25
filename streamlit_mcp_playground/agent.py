@@ -166,6 +166,8 @@ class Trace(AgentMiddleware):
         super().__init__()
         self._run, self._asks, self._policy, self._changed = run, asks, policy, changed
         self.skills = skills
+        # Only while a skill is on offer. Else a tool of a server may have one of these names.
+        self._own = SKILL_TOOLS if skills and skills.offered else frozenset()
         self._offered = {o.alias: o for o in offered}
         self._numbers = itertools.count(1)
         self.step = ""
@@ -231,7 +233,7 @@ class Trace(AgentMiddleware):
 
     async def _run_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         wanted = request.tool_call
-        if self.skills and wanted["name"] in SKILL_TOOLS:
+        if self.skills and wanted["name"] in self._own:
             return await self._read_skill(self.skills, wanted)
         found = self._offered.get(wanted["name"])
         call = ToolCall(
@@ -322,10 +324,10 @@ class Trace(AgentMiddleware):
             self.update(replace(call, status="cancelled", asked=asked, duration_ms=0))
             raise
         except Exception as error:  # the server did not answer, or the connection ended
-            text = f"The server did not send the skill. {explain(error)[1]}"[:MAX_TEXT]
-            self.update(
-                replace(call, status="error", error=text, asked=asked, duration_ms=self._run.clock.ms - started)
-            )
+            text = "The skill could not be read."  # no text of the server here. It is not part of the skill.
+            seen = f"{text} {visible(explain(error)[1][:300], lines=False)}"
+            took = self._run.clock.ms - started
+            self.update(replace(call, status="error", error=seen, asked=asked, duration_ms=took))
             return ToolMessage(text, tool_call_id=wanted["id"], status="error")
         took = self._run.clock.ms - started
         self.update(replace(call, status="done", asked=asked, duration_ms=took, content=(ContentBlock("text", text),)))

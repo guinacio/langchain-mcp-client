@@ -12,11 +12,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from langchain_core.tools import BaseTool, StructuredTool
+from mcp import MCPError
 from pydantic import BaseModel, Field
 
 from . import skills
 from .connections import Connection
-from .security import Refused, visible
+from .security import Refused
 from .types import SkillInfo
 
 READ_SKILL, READ_FILE = "read_skill", "read_skill_file"
@@ -36,11 +37,16 @@ class Shelf:
         self.allowed.clear()
         self.held.clear()
 
-    def forget(self, server: str) -> None:
-        """The server is gone. A later one with the same name is another server."""
-        for table in (self.off, self.allowed, self.held):
+    def forget(self, server: str, removed: bool = False) -> None:
+        """The connection ended. What was allowed was for that connection. A later one must ask again.
+
+        A skill that the person switched off stays off until the server leaves the list.
+        """
+        for table in (self.allowed, self.held):
             for key in [key for key in table if key[0] == server]:
-                table.discard(key) if isinstance(table, set) else table.pop(key)
+                table.pop(key)
+        if removed:
+            self.off = {key for key in self.off if key[0] != server}
 
     def usable(self, server: str, info: SkillInfo) -> bool:
         return not info.dynamic and (server, info.uri) not in self.off
@@ -72,11 +78,16 @@ class SkillTools:
         self._one_at_a_time = asyncio.Lock()  # so that two calls for one skill ask the person once
         self.offered = [
             (name, info)
-            for name, connection in connections().items()
+            for name, connection in list(connections().items())  # a page reads this while the loop changes it
             if connection.view.status == "ready"
             for info in connection.view.skills
             if shelf.usable(name, info)
         ]
+
+    @property
+    def told(self) -> list[tuple[str, SkillInfo]]:
+        """The skills that are in the list for the model. Fewer than `offered` when there are very many."""
+        return skills.told(self.offered)
 
     @property
     def system_prompt(self) -> str:
@@ -116,17 +127,20 @@ class SkillTools:
                 text = "The person did not allow this skill, so it was not loaded. "
                 raise Refused(text + "Do not try it again unless they ask. Answer without it, or say that you cannot.")
             # The answer was for this entry on this connection.
-            if self._connections().get(server) is not connection or self._listed(connection, server, uri) != info:
+            if not self._still(connection, server, info):
                 raise Refused("The server changed this skill in the meantime, so it was not loaded. Try it again.")
             self._shelf.allowed[(server, uri)] = skills.key(info)
         main = skills.resolve(info, info.uri)
         if main is None:
             raise Refused("The server does not list the SKILL.md of this skill, so it cannot be loaded.")
         try:
-            body = await skills.read(connection.client, info, main)
+            body = await self._read(connection, info, main)
         except skills.Changed as error:
             await self._again(connection, uri)
             raise Refused(f"{error} The skill was not loaded. Call read_skill again to get the new one.") from None
+        # The read took time. The person can have switched the skill off, or the server can be gone.
+        if not self._still(connection, server, info) or self._shelf.allowed.get((server, uri)) != skills.key(info):
+            raise Refused("This skill was switched off or changed in the meantime, so it was not loaded.")
         self._shelf.held[(server, uri)] = info
         return skills.loaded_text(server, info, skills.shown(body) or "(SKILL.md is not text.)")
 
@@ -134,19 +148,41 @@ class SkillTools:
         connection = self._connection(server)
         info = self._shelf.held.get((server, uri))
         allowed = info is not None and self._shelf.allowed.get((server, uri)) == skills.key(info)
-        if info is None or not allowed or not self._shelf.usable(server, info):
+        # The server must still list the skill. Else the person has no place to see it or to switch it off.
+        if info is None or not allowed or self._listed(connection, server, uri) is None:
+            self._shelf.held.pop((server, uri), None)
             raise Refused("This skill is not loaded. Load it with read_skill first.")
         file = skills.resolve(info, path)
         if file is None:
-            names = ", ".join(visible(f.path, lines=False) for f in info.files[:100])
+            names = ", ".join(skills.named(f.path) for f in info.files[:100])
             raise Refused(f"The skill has no file with this path. Its files: {names}")
         try:
-            content = await skills.read(connection.client, info, file)
+            content = await self._read(connection, info, file)
         except skills.Changed as error:
             self._shelf.held.pop((server, uri), None)
             await self._again(connection, uri)
             raise Refused(f"{error} The skill changed on the server. Call read_skill again.") from None
+        if self._shelf.held.get((server, uri)) is not info or self._listed(connection, server, uri) is None:
+            raise Refused("This skill was switched off or changed in the meantime. Load it with read_skill again.")
         return skills.file_text(server, info, file, content)
+
+    @staticmethod
+    async def _read(connection: Connection, info: SkillInfo, file: Any) -> bytes:
+        """Read and check one file. An error text of the server is not part of the skill. The model does not get it."""
+        try:
+            return await skills.read(connection.client, info, file)
+        except (Refused, asyncio.CancelledError):
+            raise
+        except MCPError:
+            raise Refused("The server answered with an error, so the file was not read.") from None
+        except Exception:
+            raise Refused("The server did not answer, so the file was not read.") from None
+
+    def _still(self, connection: Connection, server: str, info: SkillInfo) -> bool:
+        """The connection is the same and it still has this skill, with the same content."""
+        now = self._listed(connection, server, info.uri)
+        same = now is not None and skills.key(now) == skills.key(info)
+        return same and self._connections().get(server) is connection
 
     def _listed(self, connection: Connection, server: str, uri: str) -> SkillInfo | None:
         found = next((info for info in connection.view.skills if info.uri == uri), None)

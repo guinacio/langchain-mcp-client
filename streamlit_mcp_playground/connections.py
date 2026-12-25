@@ -261,8 +261,12 @@ class Connection:
 
     def keep_skill(self, info: SkillInfo) -> None:
         """Add an entry that `skills/get` sent, or put it in the place of the old one."""
-        kept = [info if s.uri == info.uri else s for s in self.view.skills]
-        self._set(skills=tuple(kept if info in kept else [*kept, info]))
+        old = next((s for s in self.view.skills if s.uri == info.uri), None)
+        if old is None:
+            self._set(skills=(*self.view.skills, info))
+            return
+        info = replace(info, listed=old.listed)  # a skill of the list stays one
+        self._set(skills=tuple(info if s is old else s for s in self.view.skills))
 
     async def _on_message(self, message: Any) -> None:
         if "ListChanged" in type(getattr(message, "root", message)).__name__:
@@ -439,8 +443,12 @@ class Connection:
         """Read one file of a skill for the person. It is checked like a file for the model."""
 
         async def work() -> dict[str, Any]:
-            content = await skills.read(self.client, info, file)
-            text = skills.shown(content, limit=len(content))
+            try:
+                content = await skills.read(self.client, info, file)
+            except MCPError as error:
+                said = visible((error.message or "")[:300], lines=False)
+                raise Refused(f"The server did not send the file. {said}".strip()) from None
+            text = skills.shown(content)  # the page shows less than this. All of it would hold up other sessions.
             if text is None:
                 return {"content": (ContentBlock("file", data=content, uri=file.uri),)}
             return {"content": (ContentBlock("text", text=text, uri=file.uri),)}

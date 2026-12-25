@@ -65,8 +65,10 @@ def _skill(server: ServerView, info: SkillInfo) -> None:
                 help="When this is off, the model is not told about the skill and cannot load it.",
             )
     view(render_skills.files(name, info, state.skill_file if state.skill == key else None), "skill-files")
-    if state.skill == key and (fetch := space.fetched(state.last.get(("skill", name, info.uri)))):
-        view(render.fetched(fetch, prompt=False), "fetched")
+    last = state.last.get(("skill", name, info.uri))
+    if state.skill == key and last and (last[1], last[2]) == (state.skill_file, skills.key(info)):
+        if fetch := space.fetched(last[0]):
+            view(render.fetched(fetch, prompt=False), "fetched")
 
 
 def _look_up(servers: list[ServerView]) -> None:
