@@ -302,6 +302,7 @@ def test_the_panel_closes_with_escape_and_with_a_click_beside_it(page: Page) -> 
     expect(panel).to_have_count(0)
     expect(row).to_be_focused()
     go(page, "Tools")
+    expect(page.locator(".list button").first).to_be_visible()  # with the list, the page is dimmed
     row.click()
     expect(panel).to_be_visible()
     page.mouse.click(520, 210)  # a tool in the list, under the dimmed page
