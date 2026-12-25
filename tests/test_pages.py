@@ -20,6 +20,8 @@ from streamlit_mcp_playground.ui import form, session, view
 from .conftest import connect, finished, python_server, until
 
 ODD = str(Path(__file__).parent / "servers" / "odd.py")
+SLY = str(Path(__file__).parent / "servers" / "sly.py")
+LATE = "What does it cost to bring Invisible Cities back 4 days late? I am member 1042."
 sys.path.insert(0, str(Path(__file__).parent))
 pytestmark = pytest.mark.page
 
@@ -435,3 +437,104 @@ def test_a_click_that_no_run_handled_still_counts_but_not_for_something_else(pag
         page.run()
         assert page.space.pressed is None
         assert (("library", "cover_image") in page.test.session_state["last"] or bool(page.text("problems"))) is runs
+
+
+# Skills -------------------------------------------------------------------------------------------------------
+
+
+def show_file(page, server: str, uri: str, path: str) -> None:
+    """What a click on a file of a skill does."""
+    fetch = page.space.read_skill_file(server, uri, path)
+    until(lambda: page.space.fetched(fetch).status != "running")
+    page.run(skill=(server, uri), skill_file=path, last={("skill", server, uri): fetch})
+
+
+def test_the_skills_page_lists_a_skill_and_shows_a_file(page):
+    connect(page.space)
+    page.run(goto="skills")
+    assert "late-return" in page.text("skill-list")
+    assert "skill://late-return/SKILL.md" in page.text("skill-head")
+    assert "Not loaded. The model asks you first." in page.text("skill-about")
+    assert "fetched" not in page.trees  # nothing is read before the person asks for it
+    assert page.space._fetches == {}
+    show_file(page, "library", "skill://late-return/SKILL.md", "references/fees.md")
+    assert "Fees for a late return" in page.text("fetched")
+    assert "Skills 1" in page.text("nav")
+
+
+def test_the_switch_of_a_skill_changes_what_the_model_is_told(page):
+    connect(page.space)
+    page.run()
+    assert "told about 1 skill" in page.text("skills-told")
+    page.run(goto="skills")
+    page.test.toggle[0].set_value(False).run()
+    until(lambda: page.space.shelf.off)
+    page.run()
+    assert "The model is not told about it" in page.text("skill-about")
+    assert page.space.offered_skills() == []
+    page.run(goto="chat")
+    assert "skills-told" not in page.trees
+
+
+def test_a_skill_question_in_the_chat(page):
+    connect(page.space)
+    page.run()
+    page.test.chat_input[0].set_value(LATE).run()
+    until(lambda: page.space.asks() or not page.space.answering)
+    page.run()
+    asked = [page.text(key) for key in page.trees if key.startswith("ask-")]
+    assert asked and "Load the skill late-return?" in asked[0]
+    assert "Allow in this chat" in asked[0] and "wrote them, not this app" in asked[0]
+    ask = page.space.asks()[0]
+    page.run(goto="skills", skill=(ask.server, ask.skill.uri))  # what "Read it first" does. The question stays.
+    assert page.test.session_state["page"] == "skills"
+    assert page.space.asks() == (ask,)
+    page.space.answer(Answer(ask.id, "accept"))
+    until(lambda: not page.space.answering)
+    page.run(goto="chat")
+    assert "2.00" in " ".join(page.space.turns()[-1].texts)
+    page.run(goto="skills")
+    assert "Loaded" in page.text("skill-about")
+
+
+def test_hostile_skills_are_text_and_bad_ones_are_named(page):
+    from servers.sly import EVIL
+
+    connect(page.space, python_server("sly", SLY))
+    page.run(goto="skills", skill=("sly", "skill://loud/SKILL.md"))
+    listed = page.text("skill-list")
+    assert "7 left out" in listed and "made" in listed
+    nodes = [n for tree in page.trees.values() for n in walk(tree)]
+    texts = [child for node in nodes for child in node.children if isinstance(child, str)]
+    assert any("<script>window.pwned=1</script>" in text for text in texts)
+    assert not any("\u202e" in text for text in texts)  # shown as \u202e, never as the character
+    assert EVIL not in page.widget("toggle", "The model may use it").label
+    for node in nodes:
+        assert node.tag.isalnum()
+    show_file(page, "sly", "skill://wrong-digest/SKILL.md", "SKILL.md")
+    assert "not the file that the list of the server describes" in page.text("fetched")
+    page.run(skill=("sly", "skill://made/SKILL.md"))
+    assert "does not load this skill" in page.text("skill-files")
+    assert not page.test.toggle
+    page.widget("text_input", "Look up a skill by its address").set_value("skill://hidden/SKILL.md")
+    page.click("Look up")
+    until(lambda: all(f.status != "running" for f in page.space._fetches.values()))
+    page.run()
+    page.run()
+    assert "Found by its address" in page.text("skill-list")
+    assert "hidden" in page.text("skill-head")
+    page.widget("text_input", "Look up a skill by its address").set_value("skill://zzz/SKILL.md")
+    page.click("Look up")
+    until(lambda: all(f.status != "running" for f in page.space._fetches.values()))
+    page.run()
+    assert "has no skill" in page.text("skill-found")
+
+
+def test_a_selected_skill_that_is_gone_does_not_break_the_page(page):
+    name = connect(page.space)
+    session_state = {"skill": ("library", "skill://gone/SKILL.md"), "skill_file": "x.md"}
+    page.run(goto="skills", **session_state)
+    assert "late-return" in page.text("skill-head")
+    page.space.disconnect(name)
+    page.run()
+    assert "No skills yet" in page.text("none")

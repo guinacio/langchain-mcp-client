@@ -76,7 +76,7 @@ def _look_up(servers: list[ServerView]) -> None:
         names = [v.server.name for v in servers]
         uri = st.text_input("Look up a skill by its address", key="skill-uri", placeholder="skill://name/SKILL.md")
         server = st.selectbox("Server", names, key="skill-server") if len(names) > 1 else names[0]
-        if pressed("Look up", "skill-look", (server, uri)) and uri.strip():
+        if pressed("Look up", "skill-look", server) and uri.strip():
             state.notice = None
             state.last["skill-find"] = (server, uri.strip(), refused(lambda: space.find_skill(server, uri.strip())))
             st.rerun()

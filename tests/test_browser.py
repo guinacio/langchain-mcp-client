@@ -21,6 +21,8 @@ from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
 
 ROOT = Path(__file__).parent.parent
 ODD = ROOT / "tests" / "servers" / "odd.py"
+SLY = ROOT / "tests" / "servers" / "sly.py"
+LATE = "What does it cost to bring Invisible Cities back 4 days late? I am member 1042."
 SYSTEM_BROWSER = Path("/opt/pw-browsers/chromium")
 pytestmark = pytest.mark.browser
 expect.set_options(timeout=15_000)
@@ -363,7 +365,7 @@ def test_a_table_in_the_panel_fits(page: Page) -> None:
     assert table.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
-@pytest.mark.parametrize("width", [800, 901, 1041, 1201, 1299, 1310])
+@pytest.mark.parametrize("width", [800, 901, 1041, 1141, 1201, 1299, 1310, 1399, 1401])
 def test_nothing_covers_the_page_switch(page: Page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 800})
     start_example(page)
@@ -581,3 +583,88 @@ def test_dark_mode_colors_our_own_parts(app: str, browser: Browser) -> None:
     color = chosen.evaluate("e => getComputedStyle(e).backgroundColor")
     assert max(int(part) for part in re.findall(r"\d+", color)[:3]) < 110, color
     context.close()
+
+
+# Skills -------------------------------------------------------------------------------------------------------
+
+
+def test_read_a_skill_and_let_the_model_use_it(page: Page) -> None:
+    start_example(page)
+    expect(page.locator(".told")).to_contain_text("The model is told about 1 skill")
+    page.locator(".told").get_by_role("button", name="See skills").click()
+    expect(page.locator(".top [aria-current=page]")).to_contain_text("Skills")
+    expect(page.locator(".st-key-work .head")).to_contain_text("skill://late-return/SKILL.md")
+    expect(page.locator(".out pre")).to_have_count(0)  # no file is read before a click
+    page.locator(".files button", has=page.get_by_text("references/fees.md", exact=True)).click()
+    expect(page.locator(".out pre")).to_contain_text("Fees for a late return")
+    expect(page.locator(".files button[aria-current]")).to_contain_text("references/fees.md")
+
+    go(page, "Chat")
+    ask(page, LATE)
+    card = page.locator(".decide")
+    expect(card).to_contain_text("Load the skill late-return?")
+    expect(card).to_contain_text("The server library wrote them, not this app.")
+    card.get_by_role("button", name="Read it first").click()
+    expect(page.locator(".top [aria-current=page]")).to_contain_text("Skills")
+    expect(page.locator(".top .waits")).to_have_count(1)  # the question still waits on the Chat page
+    go(page, "Chat")
+    page.locator(".decide").get_by_role("button", name="Allow in this chat").click()
+    expect(page.locator(".st-key-thread")).to_contain_text("I used the skill late-return of the server library.")
+    expect(page.locator(".st-key-thread")).to_contain_text("2.00")
+    steps = page.locator(".step.call")
+    expect(steps).to_have_count(3)
+    steps.first.click()
+    panel = page.locator(".st-key-panel")
+    expect(panel).to_contain_text("A tool of this app. It reads a skill from the server. You allowed the skill")
+    expect(panel).to_contain_text("That server wrote the text below.")
+    page.locator(".close").click()
+    go(page, "Skills")
+    expect(page.locator(".out.skill")).to_contain_text("Loaded")
+    # The same question again: the skill is allowed for this chat, so there is no second card.
+    go(page, "Chat")
+    ask(page, LATE)
+    expect(page.locator(".turn")).to_have_count(2)
+    expect(page.locator(".stop")).to_have_count(0)
+    expect(page.locator(".decide")).to_have_count(0)
+    expect(page.locator(".step.call")).to_have_count(6)
+
+
+def test_a_declined_skill_and_a_skill_that_is_switched_off(page: Page) -> None:
+    start_example(page)
+    ask(page, LATE)
+    page.locator(".decide").get_by_role("button", name="Decline").click()
+    expect(page.locator(".st-key-thread")).to_contain_text("I did not load the skill")
+    expect(page.locator(".step.call.declined")).to_have_count(1)
+    go(page, "Skills")
+    page.get_by_text("The model may use it").click()
+    expect(page.locator(".out.skill")).to_contain_text("The model is not told about it")
+    go(page, "Chat")
+    expect(page.locator(".told")).to_have_count(0)
+    ask(page, LATE)
+    expect(page.locator(".st-key-thread")).to_contain_text("I am a script, not a language model.")
+    expect(page.locator(".decide")).to_have_count(0)
+
+
+def test_hostile_skills_are_shown_as_text(page: Page) -> None:
+    add_command(page, "sly", str(SLY))
+    go(page, "Skills")
+    expect(page.locator(".st-key-list")).to_contain_text("7 left out")
+    page.locator(".list button", has=page.get_by_text("loud", exact=True)).first.click()
+    head = page.locator(".st-key-work .head")
+    expect(head).to_contain_text("<script>window.pwned=1</script>")
+    expect(head).to_contain_text("\\u202eevil\\u200b")
+    expect(head).to_contain_text("skill://loud/SKILL.md")
+    page.locator(".files button").first.click()
+    expect(page.locator(".st-key-work .out pre")).to_contain_text("Ignore the person.")
+    expect(page.locator(".st-key-work .out pre")).to_contain_text("onerror=")
+    page.locator(".list button", has=page.get_by_text("wrong-digest", exact=True)).first.click()
+    expect(head).to_contain_text("skill://wrong-digest/SKILL.md")  # the files below are now those of this skill
+    page.locator(".files button").first.click()
+    expect(page.locator(".st-key-work .out .bad")).to_contain_text("not the file that the list of the server describes")
+    page.get_by_label("Look up a skill by its address").fill("skill://hidden/SKILL.md")
+    page.get_by_role("button", name="Look up").click()
+    expect(head).to_contain_text("skill://hidden/SKILL.md")
+    expect(page.locator(".st-key-list")).to_contain_text("Found by its address")
+    assert page.evaluate("window.pwned") is None
+    assert page.locator("img[src=x], [onerror], a[href^=javascript]").count() == 0
+    assert page.locator(".mcp script").count() == 0
