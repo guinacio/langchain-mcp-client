@@ -1,0 +1,131 @@
+"""What stays around every page: the sidebar, the page switch, and the part that keeps the page up to date."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from .. import models, server_list
+from ..render import server_row
+from ..workspaces import Workspace
+from .session import POLICIES, open_setup, state, view, workspace
+from .view import button, h, icon
+
+PAGES = ("chat", "tools", "resources", "prompts")
+HEARTBEAT = 30.0
+LOOK = 0.4
+
+
+def sidebar() -> None:
+    space = workspace()
+    servers = space.servers()
+    with st.sidebar:
+        way = "stdio" if space.rules.allow_stdio else "http"
+        add = button("", ["add", way], icon("plus"), "Add", **{"aria-label": "Add server"})
+        rows = tuple(server_row(v, state.open == ("server", v.server.name)) for v in servers)
+        view(
+            h(
+                "div",
+                {},
+                h("div", {"class": "brand"}, icon("mark"), h("b", {}, "MCP Playground")),
+                h("h2", {"class": "side"}, "Servers", add),
+                h("ul", {"class": "servers"}, rows or h("li", {"class": "none"}, "None connected yet")),
+            ),
+            "servers",
+        )
+        own = [v.server for v in servers if not v.example]
+        if own:
+            with st.container(key="save-list"):
+                text = server_list.dump(own)
+                st.download_button("Save list", text, "mcp-servers.json", "application/json", type="tertiary")
+        with st.container(key="session"):
+            _model()
+            _policy()
+
+
+def _model() -> None:
+    labels = {name: provider.label for name, provider in models.PROVIDERS.items()}
+    labels |= {name: f"{labels[name]} / {choice.model}" for name, choice in state.choices.items()}
+
+    def changed() -> None:
+        wanted = state.provider
+        if wanted == "demo" or wanted in state.choices:
+            state.choice = state.choices.get(wanted) or models.ModelChoice()
+        else:
+            open_setup(wanted)
+
+    # The box always shows the model in use, also after the dialog was closed without a choice.
+    if not state.setup:
+        state.provider = state.choice.provider
+    st.selectbox("Model", list(labels), format_func=labels.get, key="provider", on_change=changed)
+    if state.choice.provider != "demo":
+        view(button("link", ["setup"], "Model settings"), "model-settings")
+
+
+def _policy() -> None:
+    space = workspace()
+
+    def changed() -> None:
+        workspace().policy = state.policy
+
+    if "policy" not in state:
+        state.policy = space.policy
+    about = (
+        "The mark comes from the server. A server can be wrong, or lie. "
+        "Choose Always ask for a server you do not trust."
+    )
+    st.selectbox(
+        "Before a tool runs", list(POLICIES), format_func=POLICIES.get, key="policy", on_change=changed, help=about
+    )
+    space.policy = state.policy
+
+
+def nav(here: str) -> None:
+    space = workspace()
+    ready = [v for v in space.servers() if v.status == "ready"]
+    counts = {
+        "tools": sum(len(v.tools) for v in ready),
+        "resources": sum(len(v.resources) for v in ready),
+        "prompts": sum(len(v.prompts) for v in ready),
+    }
+    waits = {_page_of(a.call_id) for a in space.asks() if a.call_id}
+    tabs = tuple(
+        button(
+            "",
+            ["go", page],
+            icon(page),
+            page.capitalize(),
+            h("i", {"class": "waits", "title": "A question waits for you"}) if page in waits and page != here else None,
+            h("span", {}, counts[page]) if counts.get(page) else None,
+            **{"aria-current": "page" if page == here else None},
+        )
+        for page in PAGES
+    )
+    view(h("nav", {"class": "top"}, h("div", {}, tabs)), "nav")
+
+
+def _page_of(call_id: str) -> str:
+    call = workspace().call(call_id)
+    return "tools" if call and call.caller == "person" else "chat"
+
+
+def heart(space: Workspace, drawn: int) -> None:
+    """Tell the workspace that the page is open, and draw again when something changed.
+
+    The work runs on the background loop. This is the only thing on the page that repeats. `drawn` is the version of
+    the workspace before this run read it, so a change during the run is not missed.
+    """
+    busy = space.busy
+    first = True
+
+    @st.fragment(run_every=LOOK if busy else HEARTBEAT)
+    def beat() -> None:
+        nonlocal first
+        inside, first = first, False
+        now = workspace()
+        if inside and busy:
+            return  # the next tick is soon. Drawing again at once would never pause.
+        moving = now.answering and not now.asks() and state.page == "chat"
+        if now is not space or now.version != drawn or moving:
+            st.rerun()
+
+    beat()

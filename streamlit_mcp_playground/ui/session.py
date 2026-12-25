@@ -1,0 +1,274 @@
+"""The state of one page session, and what each click does. No drawing here."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+
+import streamlit as st
+
+from .. import render
+from ..security import Refused, Rules
+from ..types import Answer, HttpServer, ModelChoice, Policy, Server, ToolInfo
+from ..workspaces import Runtime, Workspace
+from .view import Node
+from .view import view as draw
+
+state = st.session_state
+POLICIES: dict[Policy, str] = {
+    "unless_read_only": "Ask unless read only",
+    "always": "Always ask",
+    "never": "Never ask",
+}
+DEFAULTS: dict[str, Any] = {
+    "open": None,  # ("call", id) or ("server", name): what the side panel shows
+    "tab": "request",
+    "tool": None,  # (server, name)
+    "resource": None,
+    "prompt": None,
+    "last": {},  # the last call or read for each (server, name)
+    "attached": None,
+    "goto": None,
+    "adding": None,  # "stdio", "http" or "import" while the dialog is open
+    "editing": None,  # the name of the server that the dialog changes
+    "setup": None,  # the provider whose dialog is open
+    "choice": ModelChoice(),
+    "choices": {},  # settings of the providers in this session
+    "notice": None,
+    "saved": {},  # values of form fields, so they survive a change of page
+    "json": False,
+}
+
+
+@st.cache_resource(show_spinner=False)
+def runtime() -> Runtime:
+    from streamlit import config
+
+    return Runtime(Rules.read(config.get_option("server.address"), config.get_option("server.allowedHosts") or []))
+
+
+def start() -> Workspace:
+    if "wid" not in state:
+        state.wid = runtime().new_id()
+    for key, value in DEFAULTS.items():
+        if key not in state:
+            state[key] = dict(value) if isinstance(value, dict) else value
+    return workspace()
+
+
+def workspace() -> Workspace:
+    return runtime().workspace(state.wid)
+
+
+def view(node: Node | None, key: str) -> None:
+    if node is not None:
+        draw(node, key, act)
+
+
+def refused(work: Callable[[], Any]) -> Any:
+    """Run a command. When a rule does not allow it, keep the reason for the page."""
+    try:
+        return work()
+    except Refused as error:
+        state.notice = str(error)
+    except TimeoutError:
+        state.notice = "This takes longer than expected. Look at the server list in a moment."
+    return None
+
+
+# Clicks -------------------------------------------------------------------------------------------------------
+
+
+def act(command: Any) -> None:
+    """Every click on our own component ends here. The command is [verb, *arguments]."""
+    if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
+        return
+    verb, *arguments = command
+    if (handler := ACTIONS.get(verb)) and len(arguments) == handler.__code__.co_argcount:
+        state.notice = None
+        handler(*arguments)
+
+
+def _go(page: str) -> None:
+    state.goto = page
+    if page != "chat" and state.open and state.open[0] == "call" and _is_model_call(state.open[1]):
+        state.open = None
+
+
+def _is_model_call(call_id: str) -> bool:
+    call = workspace().call(call_id)
+    return call is not None and call.caller == "model"
+
+
+def _toggle(kind: str, key: str) -> None:
+    state.open = None if state.open == (kind, key) else (kind, key)
+
+
+def _close() -> None:
+    state.open = None
+
+
+def _tab(name: str) -> None:
+    state.tab = "response" if name == "response" else "request"
+
+
+def _tool(server: str, name: str) -> None:
+    state.tool = (server, name)
+    state.json = False
+
+
+def _resource(server: str, uri: str) -> None:
+    state.resource = (server, uri)
+
+
+def _prompt(server: str, name: str) -> None:
+    state.prompt = (server, name)
+
+
+def _use(call_id: str) -> None:
+    if call := workspace().call(call_id):
+        state.attached, state.goto, state.open = render.attach_call(call), "chat", None
+
+
+def _use_fetch(fetch_id: str) -> None:
+    if fetch := workspace().fetched(fetch_id):
+        state.attached, state.goto, state.open = render.attach_fetch(fetch), "chat", None
+
+
+def _send(fetch_id: str) -> None:
+    fetch = workspace().fetched(fetch_id)
+    if fetch:
+        refused(lambda: workspace().ask_prompt(fetch, state.choice))
+        if not state.notice:
+            state.goto = "chat"
+
+
+def _detach() -> None:
+    state.attached = None
+
+
+def _answer(ask_id: str, action: str) -> None:
+    if action in {"accept", "decline", "cancel"}:
+        workspace().answer(Answer(ask_id, action))  # type: ignore[arg-type]
+
+
+def _question(text: str) -> None:
+    ask(text)
+
+
+def _add(way: str) -> None:
+    open_dialog(way if way in {"stdio", "http", "import"} else "stdio")
+
+
+def _way(way: str) -> None:
+    state.adding = way if way in {"stdio", "http", "import"} else "stdio"
+
+
+def _edit(name: str) -> None:
+    if view := workspace().server(name):
+        open_dialog("http" if isinstance(view.server, HttpServer) else "stdio", view.server)
+
+
+def _sign_in(name: str) -> None:
+    """Show the open question of this server. Without one, the settings need a token."""
+    if any(a.kind == "url" and a.server == name and a.call_id is None for a in workspace().asks()):
+        state.open = ("server", name)
+    else:
+        _edit(name)
+
+
+def _connect(name: str) -> None:
+    """Start a server of the list again. A command that was not confirmed yet needs the dialog."""
+    refused(lambda: workspace().reconnect(name))
+    if state.notice:
+        state.notice = None
+        _edit(name)
+
+
+def _remove(name: str) -> None:
+    workspace().remove(name)
+    state.open = None
+
+
+ACTIONS: dict[str, Callable[..., None]] = {
+    "go": _go,
+    "call": lambda call_id: _toggle("call", call_id),
+    "server": lambda name: _toggle("server", name),
+    "close": _close,
+    "tab": _tab,
+    "tool": _tool,
+    "resource": _resource,
+    "prompt": _prompt,
+    "use": _use,
+    "use_fetch": _use_fetch,
+    "send": _send,
+    "detach": _detach,
+    "answer": _answer,
+    "question": _question,
+    "add": _add,
+    "way": _way,
+    "edit": _edit,
+    "sign_in": _sign_in,
+    "connect": _connect,
+    "remove": _remove,
+    "example": lambda: refused(workspace().add_example),
+    "disconnect": lambda name: workspace().disconnect(name),
+    "refresh": lambda name: workspace().refresh(name),
+    "cancel": lambda call_id: workspace().cancel_call(call_id),
+    "stop": lambda: workspace().stop(),
+    "clear": lambda: workspace().clear(),
+    "setup": lambda: open_setup(state.choice.provider),
+}
+
+
+# Commands that pages use directly -----------------------------------------------------------------------------
+
+
+def ask(question: str) -> None:
+    question = question.strip()
+    if not question:
+        return
+    refused(lambda: workspace().ask(question, state.choice, state.attached))
+    if not state.notice:
+        state.attached = None
+
+
+def run_tool(server: str, tool: ToolInfo, arguments: dict[str, Any]) -> None:
+    call_id = refused(lambda: workspace().run_tool(server, tool.name, arguments))
+    if call_id:
+        state.last[server, tool.name] = call_id
+
+
+def open_dialog(way: str, server: Server | None = None) -> None:
+    """Open the add server dialog, empty or with the values of a server."""
+    for key in [k for k in state if str(k).startswith("new-")]:
+        del state[key]
+    state.adding, state.editing, state.reviewed = way, server.name if server else None, None
+    if server is None:
+        return
+    from ..security import join_args
+
+    state["new-name"] = server.name
+    if isinstance(server, HttpServer):
+        view = workspace().server(server.name)
+        wants_token = view is not None and view.status == "needs_sign_in" and server.auth == "none"
+        state["new-url"] = server.url
+        state["new-auth"] = "bearer" if wants_token else server.auth
+        state["new-header"], state["new-client"] = server.header_name or "", server.client_id or ""
+    else:
+        state["new-command"], state["new-args"] = server.command, join_args(server.args)
+        state["new-env"], state["new-cwd"] = " ".join(server.env_names), server.cwd or ""
+
+
+def close_dialog() -> None:
+    state.adding = state.editing = state.setup = None
+
+
+def open_setup(provider: str) -> None:
+    state.setup = provider if provider != "demo" else None
+
+
+def choose(choice: ModelChoice) -> None:
+    state.choice = replace(choice)
+    state.choices[choice.provider] = choice

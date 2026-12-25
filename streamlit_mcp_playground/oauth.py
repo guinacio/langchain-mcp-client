@@ -7,12 +7,14 @@ tokens stay in the memory of one connection.
 
 from __future__ import annotations
 
+import asyncio
 import warnings
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from fastmcp.client.auth import OAuth
 from key_value.aio.stores.memory import MemoryStore
+from mcp.shared.auth import AuthorizationCodeResult
 
 from .security import Refused, Rules, check_url, client_factory, is_loopback_name
 from .types import HttpServer
@@ -51,4 +53,22 @@ class SignIn(OAuth):
             )
 
     async def redirect_handler(self, authorization_url: str) -> None:
-        await self._show(check_sign_in_url(authorization_url))
+        self._page = check_sign_in_url(authorization_url)
+
+    async def callback_handler(self) -> AuthorizationCodeResult:
+        """Show the page only when the local callback listens. Some providers redirect back at once."""
+        showing = asyncio.create_task(self._show_when_ready())
+        try:
+            return await super().callback_handler()
+        finally:
+            showing.cancel()
+
+    async def _show_when_ready(self) -> None:
+        while True:
+            try:
+                _, writer = await asyncio.open_connection("localhost", self.redirect_port)
+            except OSError:
+                await asyncio.sleep(0.05)
+            else:
+                writer.close()
+                return await self._show(self._page)

@@ -84,6 +84,13 @@ def split_args(text: str, windows: bool = sys.platform == "win32") -> tuple[str,
         raise Refused("The arguments have a quote that is not closed.") from error
 
 
+def join_args(args: Iterable[str], windows: bool = sys.platform == "win32") -> str:
+    """The reverse of `split_args`."""
+    if not windows:
+        return shlex.join(args)
+    return " ".join(f'"{arg}"' if not arg or re.search(r"[\s']", arg) else arg for arg in args)
+
+
 def command_line(server: StdioServer) -> str:
     """The exact command, with quotes where an argument has spaces or special characters."""
     return shlex.join([server.command, *server.args])
