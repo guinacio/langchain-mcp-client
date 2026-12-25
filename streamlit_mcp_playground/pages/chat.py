@@ -18,8 +18,7 @@ def page() -> None:
     space = workspace()
     servers = space.servers()
     turns = space.turns()
-    beside = "-open" if state.open else ""
-    with st.container(key=f"thread{beside}"):
+    with st.container(key="thread"):
         parts.notice()
         parts.loose_questions()
         if not servers and not turns:
@@ -29,8 +28,9 @@ def page() -> None:
         for number, turn in enumerate(turns):
             _turn(number, turn, {v.server.name: v for v in servers}, last=number == len(turns) - 1)
     if turns:
-        _actions(beside)
-    with st.bottom, st.container(key=f"composer{beside}"):
+        _actions()
+    # A key that changes with the panel would make a new, empty message box. The style looks for the panel instead.
+    with st.bottom, st.container(key="composer"):
         _composer(bool(servers), bool(turns))
     parts.panel()
 
@@ -77,9 +77,9 @@ def _ending(turn: TurnView, last: bool) -> Node | None:
     return h("div", {"class": "end", "follow": f"{turn.id}-{turn.status}-{size}" if last else None}, note)
 
 
-def _actions(beside: str) -> None:
+def _actions() -> None:
     space = workspace()
-    with st.container(horizontal=True, horizontal_alignment="right", key=f"chat-actions{beside}"):
+    with st.container(horizontal=True, horizontal_alignment="right", key="chat-actions"):
         st.download_button(
             "Export", space.export, "mcp-playground.json", "application/json", type="tertiary", on_click="ignore"
         )
@@ -93,6 +93,8 @@ def _composer(connected: bool, started: bool) -> None:
     elif state.attached:
         view(render.attached(state.attached, space.server(state.attached.server)), "attached")
     off = not connected and not started
+    if state.refused:
+        state.message, state.refused = state.refused, None
     st.chat_input(
         "Connect a server first" if off else "Ask something that needs a tool",
         key="message",

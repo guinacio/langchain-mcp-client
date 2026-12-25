@@ -19,10 +19,16 @@ def main() -> None:
     drawn = space.version
     functions = {"chat": chat.page, "tools": tools.page, "resources": resources.page, "prompts": prompts.page}
     pages = {
-        name: st.Page(function, title=name.capitalize(), url_path=name, default=name == "chat")
+        name: st.Page(
+            function, title=name.capitalize(), url_path="start" if name == "chat" else name, default=name == "chat"
+        )
         for name, function in functions.items()
     }
-    page = st.navigation(list(pages.values()), position="hidden")
+    # Streamlit serves the first page at "/" only, whatever its path is.
+    also = st.Page(lambda: st.switch_page(pages["chat"]), title="Chat", url_path="chat")
+    page = st.navigation([*pages.values(), also], position="hidden")
+    if page is also:
+        page.run()
     if state.goto:
         target, state.goto = state.goto, None
         if target in pages:

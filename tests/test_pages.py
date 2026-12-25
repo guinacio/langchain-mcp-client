@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from streamlit_mcp_playground import forms, models, render
+from streamlit_mcp_playground.security import Refused
 from streamlit_mcp_playground.types import ModelChoice, StdioServer
-from streamlit_mcp_playground.ui import session, view
+from streamlit_mcp_playground.ui import form, session, view
 
 from .conftest import connect, finished, python_server, until
 
@@ -274,3 +278,108 @@ def test_an_imported_server_does_not_start_by_itself(page):
     assert page.space.server("odd").status == "closed"
     page.run(goto="chat")
     assert "No server is connected" in page.text("ready")
+
+
+# From the review of reruns and sessions ------------------------------------------------------------------------
+
+
+def test_an_old_error_does_not_stay(page):
+    connect(page.space)
+    call = finished(page.space, page.space.run_tool("library", "search_books", {"query": "x"}))
+    page.run(attached=render.attach_call(call), choice=ModelChoice("ollama", "x", base_url="ftp://x"))
+    page.test.chat_input[0].set_value("What is this?").run()
+    assert page.text("notice") and page.trees["attached"]
+    page.run(choice=ModelChoice())
+    page.test.chat_input[0].set_value("Renew loan 881.").run()
+    until(page.space.asks)
+    page.run()
+    assert not page.text("notice") and page.test.session_state["attached"] is None
+    page.space.stop()
+
+
+def test_a_field_whose_definition_changed_starts_empty(page):
+    def fields(kind: dict):
+        return forms.fields({"properties": {"a": kind}})
+
+    page.run()
+    red = fields({"enum": ["red", "green", "blue"]})
+    with session_of(page) as saved:
+        assert form.write(red, "k", {"a": "red"}) is None
+        assert form.read(red, "k") == {"a": "red"}
+        assert form.read(fields({"enum": ["blue", "red"]}), "k") == {}
+        assert form.read(fields({"type": "integer"}), "k") == {}
+        assert len(saved) == 1
+
+
+@contextmanager
+def session_of(page):
+    """Use form.py without a page."""
+    saved: dict = {}
+    before, form.state = form.state, SimpleNamespace(saved=saved)
+    try:
+        yield saved
+    finally:
+        form.state = before
+
+
+def test_values_go_from_json_to_the_form_and_back(page):
+    types = {
+        "t": {"type": "string"},
+        "i": {"type": "integer", "maximum": 9},
+        "n": {"type": "number"},
+        "b": {"type": "boolean"},
+        "c": {"enum": [1, True, "1"]},
+        "l": {"type": "array", "items": {"enum": ["x", "y"]}},
+        "j": {"type": "object"},
+    }
+    found = forms.fields({"properties": types})
+    good = {"t": "a", "i": 3, "n": 1.5, "b": False, "c": True, "l": ["y"], "j": {"k": [1]}}
+    with session_of(page) as saved:
+        assert form.write(found, "k", good) is None
+        assert forms.arguments(found, form.read(found, "k")) == (good, [])
+        before = dict(saved)
+        for name, bad in {"t": 5, "i": 10, "n": "x", "b": 1, "c": 2, "l": ["z"], "other": 1}.items():
+            assert form.write(found, "k", {**good, name: bad}) == name
+        assert saved == before
+
+
+def test_the_json_editor_keeps_its_text(page):
+    connect(page.space)
+    page.run(goto="tools", tool=("library", "search_books"))
+    page.click("Edit as JSON")
+    page.widget("text_area", "Arguments as JSON").set_value('{"query": "dune", "nope": 1}').run()
+    page.click("Edit as form")
+    assert "nope" in page.text("notice")
+    page.run(goto="prompts")
+    page.run(goto="tools")
+    box = page.widget("text_area", "Arguments as JSON")
+    assert "nope" in box.value
+    box.set_value('{"query": "dune"}').run()
+    page.click("Edit as form")
+    assert page.widget("text_input", "query").value == "dune"
+
+
+def test_an_expired_session_says_so_and_forgets_its_results(page):
+    connect(page.space)
+    call = finished(page.space, page.space.run_tool("library", "search_books", {"query": "x"}))
+    page.run(last={("library", "search_books"): call.id}, open=("call", call.id))
+    session.runtime().loop.call(page.space.close(), timeout=20)
+    page.run()
+    assert "session ended" in page.text("notice")
+    assert not page.test.session_state["last"] and page.test.session_state["open"] is None
+
+
+def test_a_failed_list_of_models_is_not_asked_for_again(page, monkeypatch):
+    asked = []
+
+    def fail(choice, _rules):
+        asked.append(choice.base_url)
+        raise Refused("no list")
+
+    monkeypatch.setattr(models, "list_models", fail)
+    page.run(setup="ollama")
+    page.run()
+    page.run()
+    assert len(asked) == 1 and "no list" in page.text("problem")
+    page.widget("text_input", "Address").set_value("http://127.0.0.1:1").run()
+    assert len(asked) == 2

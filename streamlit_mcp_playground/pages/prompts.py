@@ -51,6 +51,7 @@ def _fill(server: ServerView, item: PromptInfo) -> None:
             if st.button("Preview", type="primary", key="preview"):
                 values, problems = arguments(fields, entered)
                 if not problems:
+                    state.notice = None
                     state.last["prompt", name, item.name] = refused(lambda: space.fill_prompt(name, item.name, values))
                     st.rerun()
         if problems:

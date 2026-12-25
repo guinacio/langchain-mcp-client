@@ -64,7 +64,7 @@ class Workspace:
         self._secrets: dict[str, str] = {}
         self._confirmed: set[str] = set()
         self._asks = Asks(self._changed)
-        self._ids, self._mark = itertools.count(1), secrets.token_hex(3)
+        self._ids, self.mark = itertools.count(1), secrets.token_hex(3)
         self._hues = itertools.count()
         self._runs: list[Run] = []
         self._turn: asyncio.Task[None] | None = None
@@ -79,7 +79,7 @@ class Workspace:
 
     def _id(self, prefix: str) -> str:
         """Unique also between sessions, because a page can still hold an ID of a session that ended."""
-        return f"{prefix}{next(self._ids)}-{self._mark}"
+        return f"{prefix}{next(self._ids)}-{self.mark}"
 
     # What pages read ------------------------------------------------------------------------------------------
 

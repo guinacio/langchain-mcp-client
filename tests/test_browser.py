@@ -341,6 +341,75 @@ def test_a_provider_can_be_chosen_after_its_model(page: Page) -> None:
         expect(page.locator(".chosen")).to_have_count(0)
 
 
+def test_a_dialog_keeps_the_text_while_a_tool_runs(page: Page) -> None:
+    start_example(page)
+    go(page, "Tools")
+    page.locator(".list button", has_text="yearly_report").click()
+    expect(page.locator(".head h1")).to_have_text("yearly_report")
+    page.get_by_role("button", name="Run tool").click()
+    page.locator(".side button", has_text="Add").click()
+    name = page.get_by_role("dialog").get_by_label("Name")
+    name.click()
+    page.keyboard.type("abcdefghijklmnopqrstuvwxyz", delay=80)
+    expect(name).to_have_value("abcdefghijklmnopqrstuvwxyz")
+    expect(name).to_be_focused()
+
+
+def test_the_panel_does_not_delete_the_draft_of_a_question(page: Page) -> None:
+    start_example(page)
+    box = page.get_by_test_id("stChatInputTextArea")
+    box.fill("a draft")
+    page.locator(".servers .server").click()
+    expect(page.locator(".st-key-panel")).to_be_visible()
+    expect(box).to_have_value("a draft")
+    page.locator(".st-key-panel .close").click()
+    expect(page.locator(".st-key-panel")).to_have_count(0)
+    expect(box).to_have_value("a draft")
+
+
+def test_a_question_that_was_refused_goes_back_into_the_box(page: Page) -> None:
+    start_example(page)
+    page.get_by_role("combobox", name="Model").first.click()
+    page.get_by_role("option", name="Ollama").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Address").fill("ftp://x")
+    page.keyboard.press("Tab")
+    expect(dialog.locator(".notice")).to_be_visible()
+    dialog.get_by_role("combobox", name="Model").fill("tiny")
+    page.keyboard.press("Enter")
+    dialog.get_by_role("button", name="Use this model").click()
+    expect(dialog).to_have_count(0)
+    box = page.get_by_test_id("stChatInputTextArea")
+    box.fill("What is this?")
+    box.press("Enter")
+    expect(page.locator(".notice")).to_be_visible()
+    expect(box).to_have_value("What is this?")
+
+
+def test_an_edit_survives_a_click_on_another_page(page: Page) -> None:
+    start_example(page)
+    for word in ("one", "two", "three"):
+        go(page, "Tools")
+        page.get_by_role("textbox", name="query").fill(word)
+        page.locator(".top button", has_text="Prompts").click()
+        expect(page.locator(".top [aria-current]")).to_contain_text("Prompts")
+        go(page, "Tools")
+        expect(page.get_by_role("textbox", name="query")).to_have_value(word)
+
+
+def test_two_clicks_start_one_example(page: Page) -> None:
+    page.get_by_role("button", name="Start example").dblclick()
+    expect(page.get_by_text("library connected")).to_be_visible()
+    page.wait_for_timeout(1000)
+    expect(page.locator(".servers .server")).to_have_count(1)
+
+
+def test_the_address_of_the_chat_page_works(page: Page, app: str) -> None:
+    page.goto(f"{app}/chat")
+    expect(page.get_by_role("button", name="Start example")).to_be_visible()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
 def test_waiting_visitors_do_not_block_others(app: str, browser: Browser) -> None:
     """A page with an open question looks for news all the time. Six of them once stopped the whole server."""
     contexts = [browser.new_context() for _ in range(6)]

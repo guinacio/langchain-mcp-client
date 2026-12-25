@@ -38,6 +38,7 @@ DEFAULTS: dict[str, Any] = {
     "notice": None,
     "saved": {},  # values of form fields, so they survive a change of page
     "json": False,
+    "refused": None,  # a question that was not sent. It goes back into the message box.
 }
 
 
@@ -54,7 +55,13 @@ def start() -> Workspace:
     for key, value in DEFAULTS.items():
         if key not in state:
             state[key] = dict(value) if isinstance(value, dict) else value
-    return workspace()
+    space = workspace()
+    if state.setdefault("made", space.mark) != space.mark:
+        # The page was away for so long that its workspace was closed. What it still points to is gone.
+        state.made = space.mark
+        state.last, state.open = {}, None
+        state.notice = "The page was away for too long, so its session ended. The servers and the chat are closed."
+    return space
 
 
 def workspace() -> Workspace:
@@ -137,6 +144,8 @@ def _use_fetch(fetch_id: str) -> None:
 
 
 def _send(fetch_id: str) -> None:
+    if workspace().answering:
+        return  # the second half of a double click
     fetch = workspace().fetched(fetch_id)
     if fetch:
         refused(lambda: workspace().ask_prompt(fetch, state.choice))
@@ -154,7 +163,13 @@ def _answer(ask_id: str, action: str) -> None:
 
 
 def _question(text: str) -> None:
-    ask(text)
+    if not workspace().answering:  # not for the second half of a double click
+        ask(text)
+
+
+def _example() -> None:
+    if not any(v.example for v in workspace().servers()):
+        refused(workspace().add_example)
 
 
 def _add(way: str) -> None:
@@ -212,7 +227,7 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "sign_in": _sign_in,
     "connect": _connect,
     "remove": _remove,
-    "example": lambda: refused(workspace().add_example),
+    "example": _example,
     "disconnect": lambda name: workspace().disconnect(name),
     "refresh": lambda name: workspace().refresh(name),
     "cancel": lambda call_id: workspace().cancel_call(call_id),
@@ -229,12 +244,16 @@ def ask(question: str) -> None:
     question = question.strip()
     if not question:
         return
+    state.notice = None
     refused(lambda: workspace().ask(question, state.choice, state.attached))
-    if not state.notice:
+    if state.notice:
+        state.refused = question
+    else:
         state.attached = None
 
 
 def run_tool(server: str, tool: ToolInfo, arguments: dict[str, Any]) -> None:
+    state.notice = None
     call_id = refused(lambda: workspace().run_tool(server, tool.name, arguments))
     if call_id:
         state.last[server, tool.name] = call_id
@@ -265,6 +284,7 @@ def close_dialog() -> None:
 
 def open_setup(provider: str) -> None:
     state.setup = provider if provider != "demo" else None
+    state.listed = {}  # ask again for the list of models, also after an error
 
 
 def choose(choice: ModelChoice) -> None:

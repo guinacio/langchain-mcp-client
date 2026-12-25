@@ -13,13 +13,16 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 - Page tests with AppTest, tests in a real browser, the workflow.
 - Docker, README, screenshots from the real app.
 
+- Four reviews by separate agents (security, correctness, reruns and sessions, design), and the fixes. See below.
+
 ## In progress
 
-- The review by separate agents.
+- Other agents check the fixes.
 
 ## Left
 
-- Fix what the review confirms.
+- The owner looks at it. Then it can replace `main`.
+- Not tried by anyone: the four providers with real keys, OAuth with a real provider, and Windows and macOS by hand. On these two systems only the tests of the workflow run.
 
 ## Decided during the build
 
@@ -48,3 +51,30 @@ What the plan did not say, or what changed.
 | A step takes a row in the trace while it runs. The time axis picks steps of 1, 2, 5, 10 seconds and more. | The design only had short turns. |
 | `st.Page` runs functions of the package, not files. | One place for the setup. The static folder is next to `app.py` in the package. |
 | `localhost` in the browser address of the container. | Streamlit asks a server on the internet for the public address otherwise. |
+| The app refuses a WebSocket and any change from a page of another origin. It also forbids frames, and images from other addresses. | Streamlit accepts every port of `localhost`. A page of another local program could have controlled the app. |
+| A check against a schema has one second. After that the result is shown as not checked. | A small schema can need hours. |
+| A tool whose schema LangChain cannot read is left out of a turn, and the trace says so. | One bad tool stopped every turn. |
+| An approval counts only for the same connection and the same tool definition that the person saw. | A server could be replaced, or change its tool, while the question was open. |
+| A list that cannot be read again keeps the old one, and the server stays connected. | One failed refresh ended the connection. |
+| One HTTP answer can have 64 MB. | An answer without end filled the memory. |
+| A shared copy has one example server for each visitor. | Each one is a process. |
+| The page does not draw again by itself while a dialog is open. | It took the focus and the text from the field. |
+| **Edit as form** stays in JSON when a value does not fit the form. | It dropped what the person had written. |
+
+## Reviews
+
+Each review had its own agent, which ran the app or the code and gave steps for each finding. The agent for security lost its written report. Its scripts were still there, so they were run again, and the results were judged from them.
+
+| Review | Confirmed | Examples |
+|---|---|---|
+| Security | 21 | A page on another local port could control the app. A line break hid a part of a command in the review. A saved token went to another server after a rename. |
+| Correctness | 17 | A session hung after a disconnect during an approval. A broken tool call repeated the history. |
+| Reruns and sessions | 10 | A dialog lost its text while a tool ran. Opening the side panel deleted the draft of a question. |
+| Design and text | 22 | Export covered the page switch in narrow windows. Long names ran out of their cards. |
+
+The regression tests are in `tests/test_review.py`, `tests/test_pages.py` and `tests/test_browser.py`. Changes of color, spacing and wording have no test of their own.
+
+## Known limits
+
+- A question that you did not send is lost when you go to another page. Streamlit does not tell the app what is in the message box.
+- When an HTTP server stops, its status stays "Connected" until the next call. The call then shows the error.

@@ -92,6 +92,7 @@ def _read(server: ServerView, item: ResourceInfo) -> None:
                     problem = f"{missing[0]} is required."
                 else:
                     uri = expand(item.uri, {n: v or "" for n, v in entered.items()}) if item.template else item.uri
+                    state.notice = None
                     state.last["resource", name, item.uri] = refused(lambda: space.read(name, uri))
                     st.rerun()
         if problem:

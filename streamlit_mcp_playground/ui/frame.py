@@ -123,7 +123,9 @@ def heart(space: Workspace, drawn: int) -> None:
     def beat() -> None:
         nonlocal first
         inside, first = first, False
-        now = workspace()
+        now = workspace()  # also tells the workspace that the page is open
+        if state.adding or state.setup:
+            return  # a new run would take the focus and the text from a field of the dialog
         if inside and busy:
             return  # the next tick is soon. Drawing again at once would never pause.
         moving = now.answering and not now.asks() and state.page == "chat"

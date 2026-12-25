@@ -234,7 +234,6 @@ def _model() -> None:
     space = workspace()
     known = models.PROVIDERS[provider]
     choice: ModelChoice = state.choices.get(provider) or ModelChoice(provider)
-    problem = None
     if known.env:
         source = models.key_source(provider, None, space.rules)
         typed = st.text_input(
@@ -254,15 +253,17 @@ def _model() -> None:
             )
             choice = replace(choice, base_url=address.strip() or None)
         ready = True
-    listed = state.setdefault("listed", {})
+    # The list or the error for each address and key. An error stays, so that a wrong key is not sent again and again.
+    listed: dict[tuple, list[str] | str] = state.setdefault("listed", {})
     where = (provider, choice.key, choice.base_url)
     if ready and where not in listed:
         with st.spinner("Asking for the list of models"):
             try:
                 listed[where] = models.list_models(choice, space.rules)
             except Refused as error:
-                problem = str(error)
-    options = listed.get(where, [])
+                listed[where] = str(error)
+    found = listed.get(where, [])
+    options, problem = ([], found) if isinstance(found, str) else (found, None)
     if choice.model and choice.model not in options:
         options = [choice.model, *options]
     model = st.selectbox(

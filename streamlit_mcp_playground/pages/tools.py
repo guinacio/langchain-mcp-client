@@ -51,7 +51,7 @@ def _form(server: ServerView, tool: ToolInfo) -> None:
     with st.container(key="form"):
         view(render.tool_head(tool, server), "tool-head")
         if as_json:
-            text = st.text_area("Arguments as JSON", key=f"json|{key}", height=180, placeholder="{}")
+            text = form.json_editor(key)
             values, problems = forms.parse(text)
         else:
             entered = form.draw(fields, key)
@@ -68,7 +68,7 @@ def _form(server: ServerView, tool: ToolInfo) -> None:
                     type="tertiary",
                     key="switch",
                     on_click=_switch,
-                    args=(key, None if as_json else values),
+                    args=(key, fields),
                 )
         if run:
             problems = problems or forms.check(values, schema)
@@ -78,11 +78,21 @@ def _form(server: ServerView, tool: ToolInfo) -> None:
             view(h("p", {"class": "notice"}, icon("destroy"), "\n".join(problems)), "problems")
 
 
-def _switch(key: str, values: dict | None) -> None:
-    """To the JSON editor with what is in the form, or back to the form."""
-    state.json = values is not None
-    if values is not None:
-        state[f"json|{key}"] = json.dumps(values, indent=2, ensure_ascii=False)
+def _switch(key: str, fields: list[forms.Field]) -> None:
+    """To the JSON editor with what is in the form, or back to the form with what is in the editor."""
+    state.notice = None
+    if not state.json:
+        values, _ = forms.arguments(fields, form.read(fields, key))
+        form.set_json(key, json.dumps(values, indent=2, ensure_ascii=False))
+        state.json = True
+        return
+    values, problems = forms.parse(form.get_json(key))
+    if problems:
+        state.notice = problems[0]
+    elif lost := form.write(fields, key, values):
+        state.notice = f"The form cannot show {lost}. Change it, or stay with JSON."
+    else:
+        state.json = False
 
 
 def _last(server: ServerView, tool: ToolInfo):
