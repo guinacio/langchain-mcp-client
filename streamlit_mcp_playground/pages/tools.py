@@ -9,7 +9,7 @@ import streamlit as st
 from .. import forms, render
 from ..types import ServerView, ToolInfo
 from ..ui import form, parts
-from ..ui.session import run_tool, state, view, workspace
+from ..ui.session import pressed, run_tool, state, view, workspace
 from ..ui.view import h, icon
 
 
@@ -61,7 +61,7 @@ def _form(server: ServerView, tool: ToolInfo) -> None:
         with st.container(horizontal=True, key="form-actions"):
             running = _last(server, tool)
             busy = running is not None and running.status in {"running", "waiting"}
-            run = st.button("Run tool", type="primary", disabled=busy, key="run-tool")
+            run = pressed("Run tool", "run-tool", (key, as_json), busy, "primary")
             if not forms.needs_json(schema):
                 st.button(
                     "Edit as form" if as_json else "Edit as JSON",

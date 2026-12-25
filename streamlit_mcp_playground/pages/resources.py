@@ -11,7 +11,7 @@ from .. import render
 from ..forms import Field
 from ..types import ResourceInfo, ServerView
 from ..ui import form, parts
-from ..ui.session import refused, state, view, workspace
+from ..ui.session import pressed, refused, state, view, workspace
 from ..ui.view import h, icon
 
 NAMES = re.compile(r"\{([+#./;?&]?)([^{}]+)\}")
@@ -86,7 +86,7 @@ def _read(server: ServerView, item: ResourceInfo) -> None:
         if item.template:
             entered = form.draw([Field(n, "text", False) for n in names(item.uri)], f"res|{name}|{item.uri}")
         with st.container(horizontal=True, key="form-actions"):
-            if st.button("Read", type="primary", key="read"):
+            if pressed("Read", "read", (name, item.uri), type="primary"):
                 missing = [n for n in needed(item.uri) if not entered.get(n)] if item.template else []
                 if missing:
                     problem = f"{missing[0]} is required."

@@ -7,7 +7,7 @@ import streamlit as st
 from .. import forms, render
 from ..types import Answer, Ask
 from . import form
-from .session import state, view, workspace
+from .session import pressed, state, view, workspace
 from .view import button, h, icon
 
 
@@ -31,14 +31,14 @@ def question(ask: Ask) -> None:
         values = form.draw(found, f"ask|{state.wid}|{ask.id}")
         problems: list[str] = []
         with st.container(horizontal=True, key=f"form-actions-{ask.id}"):
-            if st.button("Send answer", type="primary", key=f"send-{ask.id}"):
+            if pressed("Send answer", f"send-{ask.id}", type="primary"):
                 content, problems = forms.arguments(found, values)
                 problems = problems or forms.check(content, ask.schema or {})
                 if not problems:
                     space.answer(Answer(ask.id, "accept", content))
                     st.rerun()
             for action in ("decline", "cancel"):
-                if st.button(action.capitalize(), key=f"{action}-{ask.id}"):
+                if pressed(action.capitalize(), f"{action}-{ask.id}"):
                     space.answer(Answer(ask.id, action))
                     st.rerun()
         if problems:

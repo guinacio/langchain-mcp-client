@@ -8,7 +8,7 @@ from .. import render
 from ..forms import Field, arguments
 from ..types import PromptInfo, ServerView
 from ..ui import form, parts
-from ..ui.session import refused, state, view, workspace
+from ..ui.session import pressed, refused, state, view, workspace
 from ..ui.view import h, icon
 
 
@@ -48,7 +48,7 @@ def _fill(server: ServerView, item: PromptInfo) -> None:
         view(render.item_head(server, item.title, item.name, item.description), "prompt-head")
         entered = form.draw(fields, f"prompt|{name}|{item.name}")
         with st.container(horizontal=True, key="form-actions"):
-            if st.button("Preview", type="primary", key="preview"):
+            if pressed("Preview", "preview", (name, item.name), type="primary"):
                 values, problems = arguments(fields, entered)
                 if not problems:
                     state.notice = None

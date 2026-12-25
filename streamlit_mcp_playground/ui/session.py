@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -21,6 +22,7 @@ POLICIES: dict[Policy, str] = {
     "always": "Always ask",
     "never": "Never ask",
 }
+PRESS_COUNTS = 10.0  # seconds
 DEFAULTS: dict[str, Any] = {
     "open": None,  # ("call", id) or ("server", name): what the side panel shows
     "tab": "request",
@@ -37,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
     "choice": ModelChoice(),
     "choices": {},  # settings of the providers in this session
     "notice": None,
+    "pressed": None,  # (key, what for, when) of a button that no run has handled yet
     "saved": {},  # values of form fields, so they survive a change of page
     "json": False,
     "refused": None,  # a question that was not sent. It goes back into the message box.
@@ -236,6 +239,25 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "clear": lambda: workspace().clear(),
     "setup": lambda: open_setup(state.choice.provider),
 }
+
+
+def pressed(label: str, key: str, what: Any = None, disabled: bool = False, type: str = "secondary") -> bool:
+    """A button whose click is not lost.
+
+    `if st.button(...)` is true in one run only. When another click or the timer stops that run before it gets here,
+    nothing happens. This keeps the click until a run handles it. `what` is what the button is for. When that changed in
+    the meantime, or after some seconds, the click no longer counts.
+    """
+    st.button(label, type=type, key=key, disabled=disabled, on_click=_press, args=(key, what))
+    if state.pressed is None or state.pressed[0] != key:
+        return False
+    _, for_what, at = state.pressed
+    state.pressed = None
+    return not disabled and for_what == what and time.monotonic() - at < PRESS_COUNTS
+
+
+def _press(key: str, what: Any) -> None:
+    state.pressed = (key, what, time.monotonic())
 
 
 # Commands that pages use directly -----------------------------------------------------------------------------

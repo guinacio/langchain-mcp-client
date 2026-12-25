@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -383,3 +384,19 @@ def test_a_failed_list_of_models_is_not_asked_for_again(page, monkeypatch):
     assert len(asked) == 1 and "no list" in page.text("problem")
     page.widget("text_input", "Address").set_value("http://127.0.0.1:1").run()
     assert len(asked) == 2
+
+
+def test_a_click_that_no_run_handled_still_counts_but_not_for_something_else(page):
+    """Another run can stop the one that has the click. Then only the note of the click is left."""
+    connect(page.space)
+    key = "arg|library|cover_image"
+    page.run(goto="tools", tool=("library", "cover_image"))
+    now = time.monotonic()
+    for pressed, runs in (
+        (("run-tool", (key, False), now - 60), False),
+        (("run-tool", ("arg|library|cancel_hold", False), now), False),
+        (("run-tool", (key, False), now), True),
+    ):
+        page.run(pressed=pressed)
+        assert page.test.session_state["pressed"] is None
+        assert (("library", "cover_image") in page.test.session_state["last"] or bool(page.text("problems"))) is runs

@@ -10,7 +10,7 @@ from .. import models, render, server_list
 from ..oauth import callback_address
 from ..security import Refused, fingerprint, split_args
 from ..types import HttpServer, ModelChoice, StdioServer
-from .session import choose, close_dialog, new, state, view, workspace
+from .session import choose, close_dialog, new, pressed, state, view, workspace
 from .view import Node, button, h, icon
 
 AUTH = {"none": "Nothing", "bearer": "Bearer token", "header": "Custom header", "oauth": "OAuth"}
@@ -51,13 +51,13 @@ def _server() -> None:
 def _buttons(label: str, disabled: bool = False) -> bool:
     with st.container(horizontal=True, horizontal_alignment="right", key="dialog-actions"):
         if not state.editing and state.adding != "import" and not state.setup:
-            if st.button("Import a list", type="tertiary", key="dialog-import"):
+            if pressed("Import a list", "dialog-import", state.opened, type="tertiary"):
                 state.adding = "import"
                 st.rerun()  # the whole page, because the title of the dialog changes too
-        if st.button("Cancel", key="dialog-cancel"):
+        if pressed("Cancel", "dialog-cancel", state.opened):
             close_dialog()
             st.rerun()
-        return st.button(label, type="primary", key="dialog-ok", disabled=disabled)
+        return pressed(label, "dialog-ok", (label, state.opened), disabled, "primary")
 
 
 def _add(server, secret: str | None = None) -> str | None:
