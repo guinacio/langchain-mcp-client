@@ -58,6 +58,7 @@ class Workspace:
         self.renewed = time.monotonic()
         self.policy: Policy = "unless_read_only"
         self.closed = False
+        self.pressed: tuple[str, Any, float] | None = None  # a click that the page has not handled yet
         self._connections: dict[str, Connection] = {}
         self._idle: dict[str, ServerView] = {}  # in the list, but never started or closed
         self._order: list[str] = []

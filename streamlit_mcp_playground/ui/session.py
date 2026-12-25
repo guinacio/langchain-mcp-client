@@ -39,7 +39,6 @@ DEFAULTS: dict[str, Any] = {
     "choice": ModelChoice(),
     "choices": {},  # settings of the providers in this session
     "notice": None,
-    "pressed": None,  # (key, what for, when) of a button that no run has handled yet
     "saved": {},  # values of form fields, so they survive a change of page
     "json": False,
     "refused": None,  # a question that was not sent. It goes back into the message box.
@@ -247,19 +246,21 @@ def pressed(label: str, key: str, what: Any = None, disabled: bool = False, type
     """A button whose click is not lost.
 
     `if st.button(...)` is true in one run only. When another click or the timer stops that run before it gets here,
-    nothing happens. This keeps the click until a run handles it. `what` is what the button is for. When that changed in
+    nothing happens. This keeps the click until a run handles it. The note is on the workspace, because Streamlit drops
+    what a stopped run writes into the session state. `what` is what the button is for. When that changed in
     the meantime, or after some seconds, the click no longer counts.
     """
     st.button(label, type=type, key=key, disabled=disabled, on_click=_press, args=(key, what))
-    if state.pressed is None or state.pressed[0] != key:
+    space = workspace()
+    if space.pressed is None or space.pressed[0] != key:
         return False
-    _, for_what, at = state.pressed
-    state.pressed = None
+    _, for_what, at = space.pressed
+    space.pressed = None
     return not disabled and for_what == what and time.monotonic() - at < PRESS_COUNTS
 
 
 def _press(key: str, what: Any) -> None:
-    state.pressed = (key, what, time.monotonic())
+    workspace().pressed = (key, what, time.monotonic())
 
 
 # Commands that pages use directly -----------------------------------------------------------------------------

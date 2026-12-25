@@ -247,7 +247,9 @@ def test_text_from_a_server_is_never_a_tag_an_attribute_name_or_markdown(page):
     page.run(goto="tools", tool=(name, "ask_name"))
     look_ = [n for tree in [*seen, *page.trees.values()] for n in walk(tree)]
     assert any(EVIL in child for node in look_ for child in node.children if isinstance(child, str))
-    allowed = {"class", "title", "role", "act", "size", "src", "href", "alt", "focus", "follow", "name", "disabled"}
+    allowed = {"class", "title", "role", "act", "size", "src", "href", "alt", "focus", "follow", "name", "disabled"} | {
+        "beat"
+    }
     for node in look_:
         assert node.tag.isalnum()
         assert all(key in allowed or key.startswith("aria-") for key in node.attributes)
@@ -397,6 +399,7 @@ def test_a_click_that_no_run_handled_still_counts_but_not_for_something_else(pag
         (("run-tool", ("arg|library|cancel_hold", False), now), False),
         (("run-tool", (key, False), now), True),
     ):
-        page.run(pressed=pressed)
-        assert page.test.session_state["pressed"] is None
+        page.space.pressed = pressed
+        page.run()
+        assert page.space.pressed is None
         assert (("library", "cover_image") in page.test.session_state["last"] or bool(page.text("problems"))) is runs

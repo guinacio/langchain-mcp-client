@@ -367,6 +367,7 @@ def test_two_answers_at_once_do_not_break_the_page(page: Page) -> None:
             """() => { const [yes, no] = document.querySelectorAll(".decide footer button");
             yes.click(); setTimeout(() => no.click(), 60); setTimeout(() => yes.click(), 120); }"""
         )
+        page.wait_for_timeout(300)  # the last of the three clicks
         form = page.locator("[class*=st-key-asked-]")
         form.get_by_role("button", name="Decline").click()
         expect(page.locator(".stop")).to_have_count(0)
