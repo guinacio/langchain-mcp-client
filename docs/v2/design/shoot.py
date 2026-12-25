@@ -1,5 +1,6 @@
 """Take the screenshots of one direction. Usage: python shoot.py <direction> <port>, with the app running."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def shot(browser, name, path="", clicks=(), dark=False, size=(1440, 900), ready=
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
     details = ['.mcp [data-act="open:c2"]']
     shot(b, "chat", clicks=details, ready=".decide")
     shot(b, "chat-dark", clicks=details, dark=True, ready=".decide")

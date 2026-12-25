@@ -11,7 +11,7 @@ cd ..
 python shoot.py 1 8611
 ```
 
-`shoot.py` needs Playwright and a Chromium browser. It also prints page errors, cut-off text, sideways scrolling and requests to other sites.
+`shoot.py` needs Playwright and its Chromium (`playwright install chromium`). To use another Chromium, set `CHROMIUM` to its path. It also prints page errors, cut-off text, sideways scrolling and requests to other sites.
 
 ## Round 1
 
