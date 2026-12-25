@@ -9,15 +9,17 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 - OAuth sign-in on a local copy.
 - Chat turns with trace, approval, stop. The scripted model. The four providers.
 - Form fields from a schema. The server list file.
-- Tests for all of this.
+- The pages in the look of design 4, the component, the dialogs.
+- Page tests with AppTest, tests in a real browser, the workflow.
+- Docker, README, screenshots from the real app.
 
 ## In progress
 
-- The pages.
+- The review by separate agents.
 
 ## Left
 
-- Browser tests, Docker, README with new screenshots, review.
+- Fix what the review confirms.
 
 ## Decided during the build
 
@@ -39,3 +41,10 @@ What the plan did not say, or what changed.
 | OAuth has an optional client ID, and no client secret. | A secret would go to any sign-in server that the MCP server names. |
 | On a shared copy, only `OLLAMA_HOST` sets the Ollama address. | The app itself connects to it, so a visitor must not choose it. |
 | A session closes after it is late in two checks in a row. | A computer that wakes up needs a moment before the page reports. |
+| The component gets a tree of elements as JSON. The browser builds it with `createElement` and `createTextNode`. | No HTML from Python reaches the page, so there is nothing to escape and nothing to forget. |
+| `gc` after each run is turned off (`runner.postScriptGC`). | Streamlit does a full collection after each run. Here it took 0.2 s and stopped all threads. A few open pages with a waiting question blocked the server. Python's normal collection stays on. |
+| The chat has its own Stop button. | The one in Streamlit's chat box stops the page script, not the turn, which runs in the background. |
+| Export and Clear are at the top right of the chat. Save list is under the servers. The dialog has Folder and Import a list. | The design had no place for them. |
+| A step takes a row in the trace while it runs. The time axis picks steps of 1, 2, 5, 10 seconds and more. | The design only had short turns. |
+| `st.Page` runs functions of the package, not files. | One place for the setup. The static folder is next to `app.py` in the package. |
+| `localhost` in the browser address of the container. | Streamlit asks a server on the internet for the public address otherwise. |

@@ -106,7 +106,7 @@
 :is(.st-key-thread, .st-key-thread-open) { padding-bottom: 20px; }
 .mcp .ask { display: flex; justify-content: flex-end; }
 .mcp .ask p { max-width: 80%; padding: 7px 14px; border-radius: 14px 14px 4px 14px; background: light-dark(#cfe4dd, #21433c); font-size: 15px; line-height: 22px; text-wrap: pretty; }
-[class*="st-key-v-turn-"]:not(.st-key-v-turn-0) { margin-top: 12px; }
+[class*="st-key-v-turn-"]:not(.st-key-v-turn-0) { margin-top: -4px; }
 [class*="st-key-say-"] { max-width: 760px; text-wrap: pretty; }
 
 .mcp .trace { margin-top: 10px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); overflow: hidden; }
@@ -275,8 +275,8 @@
 :root:has(.st-key-list) .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
 
 /* Room for the message box and an attached result below the question */
-.mcp .decide { scroll-margin-bottom: 106px; }
-:root:has(.mcp .attached) .mcp .decide { scroll-margin-bottom: 158px; }
+.mcp :is(.decide, .end) { scroll-margin-bottom: 106px; }
+:root:has(.mcp :is(.attached, .stop)) .mcp :is(.decide, .head, .end) { scroll-margin-bottom: 158px; }
 
 /* Narrow: the panel covers the chat instead of squeezing it */
 @media (max-width: 1200px) {
@@ -288,7 +288,6 @@
 /* Parts that the design did not have */
 .mcp a.btn { text-decoration: none; }
 .mcp .turn, .mcp .end { min-height: 1px; }
-.mcp .end { scroll-margin-bottom: 106px; }
 .mcp .ask small { display: block; color: var(--green); }
 .mcp .notice { display: flex; gap: 8px; padding: 9px 12px; border-radius: var(--r-in); background: light-dark(#fbe0dd, #40221f); color: light-dark(#7d1b14, #ffc0ba); font-size: 13.5px; white-space: pre-line; overflow-wrap: anywhere; }
 .mcp .notice .i { padding-top: 2px; }

@@ -9,6 +9,8 @@ gatherUsageStats = false
 
 [runner]
 magicEnabled = false
+# A full garbage collection after each run takes about 0.2 seconds here and stops all visitors. Python still does its own.
+postScriptGC = false
 
 [client]
 toolbarMode = "minimal"

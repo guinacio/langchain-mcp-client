@@ -36,7 +36,7 @@ def _server() -> None:
     space = workspace()
     if state.adding == "import":
         return _import()
-    if not state.editing:
+    if not state.editing and space.rules.allow_stdio:
         ways = (
             _way("stdio", "command", "Run a command", "On this computer, over stdio"),
             _way("http", "web", "Connect to a URL", "Streamable HTTP"),

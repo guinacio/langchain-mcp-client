@@ -292,6 +292,19 @@ def test_a_command_that_fails_says_why(page: Page) -> None:
     expect(page.locator(".st-key-panel")).to_contain_text("no such thing")
 
 
+def test_waiting_visitors_do_not_block_others(app: str, browser: Browser) -> None:
+    """A page with an open question looks for news all the time. Six of them once stopped the whole server."""
+    contexts = [browser.new_context() for _ in range(6)]
+    for context in contexts:
+        page = context.new_page()
+        page.goto(app)
+        start_example(page)
+        page.locator(".try", has_text="Which of my loans").click()
+        expect(page.locator(".decide")).to_be_visible()
+    for context in contexts:
+        context.close()
+
+
 def test_other_host_names_are_refused(app: str) -> None:
     request = urllib.request.Request(app, headers={"Host": "attacker.example"})
     with pytest.raises(urllib.error.HTTPError, match="400"):

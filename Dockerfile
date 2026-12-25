@@ -20,4 +20,4 @@ HEALTHCHECK --start-period=30s CMD ["/app/.venv/bin/python", "-c", "import urlli
 
 # 0.0.0.0 is needed inside a container. The app then turns off commands, keys from the environment, private addresses
 # and OAuth. docker-compose.yml publishes the port on this computer only.
-CMD ["/app/.venv/bin/streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--server.headless", "true"]
+CMD ["/app/.venv/bin/streamlit", "run", "app.py", "--server.address", "0.0.0.0", "--browser.serverAddress", "localhost", "--server.headless", "true"]

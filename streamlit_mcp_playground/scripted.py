@@ -91,7 +91,7 @@ def demo_script(messages: list[BaseMessage], tools: list[str]) -> AIMessage:
     start = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
     question = messages[start].text if messages else ""
     done = [m for m in messages[start + 1 :] if isinstance(m, ToolMessage)]
-    names = {tool.rpartition("__")[2]: tool for tool in tools}
+    names = {tool.rpartition("__")[2]: tool for tool in reversed(tools)}  # the first server wins
 
     def call(name: str, **arguments: Any) -> AIMessage | None:
         return use(names[name], arguments, f"call-{len(messages)}") if name in names else None
