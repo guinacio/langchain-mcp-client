@@ -6,11 +6,13 @@ Pages never touch this. They read `Connection.view` and send commands through th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import os
 import tempfile
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -35,7 +37,10 @@ CALL_LIMIT = 300.0
 LIST_LIMIT = 30.0
 LOG_SHOWN = 4000
 PROGRESS_PAUSE = 0.2  # seconds between two reports that the page shows
+REFRESH_PAUSE = 1.0
 MAX_EVENT = 32 * 1024 * 1024
+# A check can take up to its limit. Here it does not stop the loop that all sessions share.
+_checks = ThreadPoolExecutor(2, "schema-check")
 
 Update = Callable[[ToolCall], None]
 
@@ -100,6 +105,7 @@ class Connection:
                 self._transport(),
                 elicitation_handler=self._on_elicitation,
                 message_handler=self._on_message,
+                log_handler=_no_log,
                 client_info=mcp.Implementation(name="mcp-playground", version="2"),
             )
             async with client:
@@ -180,13 +186,16 @@ class Connection:
             if self._refresh.is_set():
                 self._refresh.clear()
                 await self._look_again(client)
+                # A server could announce a change after each read.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), REFRESH_PAUSE)
             log = self._read_log()
             if log != self.view.log:
                 self._set(log=log)
 
     async def _look_again(self, client: Client[Any]) -> None:
         """Read the lists again. When that fails, the old lists stay and the connection too."""
-        work = asyncio.create_task(self._lists(client))
+        work = asyncio.create_task(self._lists(client, again=True))
         stop = asyncio.create_task(self._stop.wait())
         try:
             await asyncio.wait({work, stop}, timeout=LIST_LIMIT, return_when=asyncio.FIRST_COMPLETED)
@@ -208,11 +217,15 @@ class Connection:
         check = getattr(client.transport, "_is_session_dead", None)
         return bool(check and check())
 
-    async def _lists(self, client: Client[Any]) -> dict[str, Any]:
+    async def _lists(self, client: Client[Any], again: bool = False) -> dict[str, Any]:
+        """The first time, a server without working resources or prompts can still be used for its tools."""
+
         async def items(work: Any, make: Callable[[Any], Any]) -> tuple[Any, ...]:
             try:
                 return tuple(make(item) for item in await work)
-            except MCPError:  # the server does not have this kind of thing
+            except MCPError as error:
+                if again and error.code != mcp.METHOD_NOT_FOUND:
+                    raise
                 return ()
 
         can = client.server_capabilities
@@ -311,15 +324,21 @@ class Connection:
             running.call = replace(running.call, **changes)
             update(running.call)
 
-        shown = 0.0
+        shown, last, later = 0.0, "", None
+
+        def show() -> None:
+            nonlocal shown, later
+            shown, later = time.monotonic(), None
+            if running.call.status == "running":
+                change(progress=last)
 
         async def on_progress(done: float, total: float | None, message: str | None) -> None:
-            nonlocal shown
-            if time.monotonic() - shown < PROGRESS_PAUSE:
-                return  # a server can send thousands of these
-            shown = time.monotonic()
+            nonlocal last, later
             share = f"{done / total:.0%}" if total else f"{done:g}"
-            change(progress=f"{share} {(message or '')[:200]}".strip())
+            last = f"{share} {(message or '')[:200]}".strip()
+            if later is None:  # a server can send thousands of these. The page gets the newest one.
+                wait = max(0.0, shown + PROGRESS_PAUSE - time.monotonic())
+                later = asyncio.get_running_loop().call_later(wait, show)
 
         if self._client is None:
             change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
@@ -332,6 +351,8 @@ class Connection:
         try:
             work = client.call_tool_mcp(name, arguments, progress_handler=on_progress)
             result = await running.clock.run(work, limit)
+            took = running.clock.ms
+            outcome = await self._outcome(name, result)
         except asyncio.CancelledError:
             change(status="cancelled", duration_ms=running.clock.ms, progress=None)
             raise
@@ -344,15 +365,17 @@ class Connection:
             change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
             return None
         finally:
+            if later:
+                later.cancel()
             _current.reset(token)
             self._running.pop(running.call.id, None)
             # On a legacy connection the question does not run inside the call, so it does not end with it.
             self._asks.close(running.asks)
             self._close_loose_asks()
-        change(progress=None, duration_ms=running.clock.ms, **self._outcome(name, result))
+        change(progress=None, duration_ms=took, **outcome)
         return result
 
-    def _outcome(self, name: str, result: mcp.CallToolResult) -> dict[str, Any]:
+    async def _outcome(self, name: str, result: mcp.CallToolResult) -> dict[str, Any]:
         content = convert.blocks(result.content)
         if result.is_error:
             text = "\n".join(b.text for b in content if b.kind == "text") or "The tool reported an error without text."
@@ -360,7 +383,8 @@ class Connection:
         found: dict[str, Any] = {"status": "done", "content": content, "structured": result.structured_content}
         schema = next((t.output_schema for t in self.view.tools if t.name == name), None)
         if schema:
-            errors = convert.schema_errors(result.structured_content, schema)
+            work = _checks.submit(convert.schema_errors, result.structured_content, schema)
+            errors = await asyncio.wrap_future(work)
             found |= {"schema_ok": None if errors is None else not errors, "schema_error": "\n".join(errors or [])}
         return found
 
@@ -408,6 +432,10 @@ async def _with_paused(clocks: list[Clock], work: Any) -> Any:
         return await work
     with clocks[0].paused():
         return await _with_paused(clocks[1:], work)
+
+
+async def _no_log(_message: Any) -> None:
+    """Without this, the library prints each log message of a server, and a flood of them stops all sessions."""
 
 
 async def _accept_any(name: str, result: Any) -> None:

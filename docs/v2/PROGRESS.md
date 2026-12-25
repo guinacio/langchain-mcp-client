@@ -56,7 +56,9 @@ What the plan did not say, or what changed.
 | A tool whose schema LangChain cannot read is left out of a turn, and the trace says so. | One bad tool stopped every turn. |
 | An approval counts only for the same connection and the same tool definition that the person saw. | A server could be replaced, or change its tool, while the question was open. |
 | A list that cannot be read again keeps the old one, and the server stays connected. | One failed refresh ended the connection. |
-| One HTTP answer can have 64 MB. | An answer without end filled the memory. |
+| One HTTP answer can have 64 MB, and must not be compressed. | An answer without end filled the memory. A small compressed one could do the same. |
+| Log messages of a server (`notifications/message`) are dropped. The error output of a command is shown. | The library prints each one, and a flood of them stopped all sessions. |
+| Checks against a schema run in two threads of their own. A tool whose input schema is very large when its references are written out is left out of a turn. | Both blocked the loop that all sessions share. |
 | A shared copy has one example server for each visitor. | Each one is a process. |
 | The page does not draw again by itself while a dialog is open. | It took the focus and the text from the field. |
 | **Edit as form** stays in JSON when a value does not fit the form. | It dropped what the person had written. |
@@ -74,7 +76,11 @@ Each review had its own agent, which ran the app or the code and gave steps for 
 
 The regression tests are in `tests/test_review.py`, `tests/test_pages.py` and `tests/test_browser.py`. Changes of color, spacing and wording have no test of their own.
 
+Then other agents tried each fix again. They found places where a fix held only in part, and one new fault: a broken tool call without an ID stopped the chat for good. These are fixed too, with tests.
+
 ## Known limits
 
 - A question that you did not send is lost when you go to another page. Streamlit does not tell the app what is in the message box.
+- Behind a reverse proxy, the proxy must pass on the `Host` header, or the app refuses the page.
+- An older server can ask a question without saying for which call. With two calls at once, that question stays open until both end.
 - When an HTTP server stops, its status stays "Connected" until the next call. The call then shows the error.

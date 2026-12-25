@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
@@ -22,6 +23,7 @@ from mcp import types as mcp
 
 from .asks import Asks
 from .connections import Connection, Running
+from .convert import expands_to_more
 from .runs import Run
 from .security import kind_of, must_ask
 from .types import Ask, AskClosed, AskOpened, ModelStep, ModelStepChanged, Policy, TextDelta, ToolCall, ToolCallChanged
@@ -142,7 +144,12 @@ class Trace(AgentMiddleware):
         self.step = step.id
         self.add(ModelStepChanged(step))
         try:
-            return await handler(request)
+            answer = await handler(request)
+            for message in getattr(answer, "result", None) or []:
+                if isinstance(message, AIMessage):
+                    for call in [*message.tool_calls, *message.invalid_tool_calls]:
+                        call["id"] = call["id"] or f"call_{uuid4().hex}"  # each result must name its call
+            return answer
         finally:
             self.add(ModelStepChanged(replace(step, duration_ms=clock.ms - step.offset_ms)))
 
@@ -212,6 +219,9 @@ async def _tools(offered: list[Offered], trace: Trace) -> list[BaseTool]:
     """The tools for the model. One that cannot be described to it is left out, and the trace says so."""
     tools = []
     for item in offered:
+        if expands_to_more(item.info.input_schema):
+            trace.left_out(item, "It is too large.")
+            continue
         raw = mcp.Tool(name=item.info.name, description=item.info.description, input_schema=item.info.input_schema)
         tool = await as_langchain_tool(raw, _Recorder(item.connection, trace.update))  # type: ignore[arg-type]
         try:

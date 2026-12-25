@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
+PORTS = {"http": ":80", "https": ":443", "ws": ":80", "wss": ":443"}
 HEADERS = {
     # The first two rules: no other site may show this app in a frame, and no image loads from another computer.
     b"content-security-policy": b"frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
@@ -30,7 +31,7 @@ class SameOrigin:
         headers = dict(scope["headers"])
         origin, host = headers.get(b"origin"), headers.get(b"host", b"").decode("latin-1").lower()
         reads = scope["type"] == "http" and scope["method"] in {"GET", "HEAD", "OPTIONS"}
-        if origin is not None and not reads and urlsplit(origin.decode("latin-1")).netloc.lower() != host:
+        if origin is not None and not reads and not _same(origin.decode("latin-1").lower(), host):
             if scope["type"] == "websocket":
                 await receive()
                 return await send({"type": "websocket.close", "code": 1008})
@@ -44,3 +45,9 @@ class SameOrigin:
             await send(message)
 
         return await self.app(scope, receive, with_headers)
+
+
+def _same(origin: str, host: str) -> bool:
+    """A browser leaves out the usual port. A proxy can write it."""
+    parts = urlsplit(origin)
+    return bool(parts.netloc) and parts.netloc == host.removesuffix(PORTS.get(parts.scheme, "-"))

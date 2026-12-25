@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
+import sys
+import threading
 import time
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx2
@@ -13,7 +17,7 @@ import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 from langchain_core.outputs import ChatGenerationChunk
 
-from streamlit_mcp_playground import convert, forms, models, render, security, server_list
+from streamlit_mcp_playground import convert, forms, models, render, security, server_list, web
 from streamlit_mcp_playground.pages import resources
 from streamlit_mcp_playground.scripted import ScriptedModel, lines, use
 from streamlit_mcp_playground.security import GuardedTransport, Refused, Rules, check_address, check_url
@@ -60,6 +64,16 @@ def test_a_page_on_another_port_cannot_control_the_app():
         assert visit(origin, "http", "PUT")[0]["status"] == 403
 
 
+def test_the_usual_port_can_be_written_or_not():
+    for origin, host, good in (
+        ("https://app.example", "app.example:443", True),
+        ("http://app.example", "app.example:443", False),
+        ("http://[::1]:8501", "[::1]:8501", True),
+        ("null", "", False),
+    ):
+        assert web._same(origin, host) is good, (origin, host)
+
+
 def test_no_other_site_can_frame_the_app_or_get_an_image_request():
     policy = dict(visit(None, "http")[0]["headers"])[b"content-security-policy"].decode()
     assert "frame-ancestors 'none'" in policy and "img-src 'self' data: blob:" in policy
@@ -98,8 +112,8 @@ def test_an_answer_does_not_count_for_a_server_that_was_replaced(space):
     connect(space)
     call = space.run_tool("library", "cancel_hold", {"hold_id": 1})
     question = until(space.asks)[0]
-    server = replace(python_server("library", ODD))
-    space.confirm(server)
+    server = StdioServer("library", sys.executable, ("-m", "streamlit_mcp_playground.example_server"))
+    space.confirm(server)  # it has the same tool
     space.add(server, replaces="library")
     until(lambda: space.server("library").status == "ready")
     space.answer(Answer(question.id, "accept"))
@@ -126,17 +140,28 @@ def test_a_removed_server_leaves_no_token_in_the_export(space, http_server):
 
 
 def test_a_server_on_the_internet_cannot_name_an_address_on_this_computer(monkeypatch):
-    names = {"evil.example": ["93.184.215.14"], "127.0.0.1": ["127.0.0.1"], "localhost": ["127.0.0.1"]}
+    names = {"127.0.0.1": ["127.0.0.1"], "localhost": ["127.0.0.1"], "both.example": ["93.184.215.14", "127.0.0.1"]}
+    names["evil.example"] = ["93.184.215.14"]
 
     async def resolve(host, _port):
         return names[host]
 
+    def send(transport, url="http://127.0.0.1:9/admin"):
+        asyncio.run(transport.handle_async_request(httpx2.Request("POST", url)))
+
     monkeypatch.setattr(security, "resolve", resolve)
-    request = httpx2.Request("POST", "http://127.0.0.1:9/admin")
-    with pytest.raises(Refused, match="on this computer"):
-        asyncio.run(GuardedTransport(LOCAL, home="https://evil.example/mcp").handle_async_request(request))
+    for home in ("https://evil.example/mcp", "https://both.example/mcp"):
+        with pytest.raises(Refused, match="on this computer"):
+            send(GuardedTransport(LOCAL, home=home))
     with pytest.raises(httpx2.ConnectError):  # a local server may: the request goes out
-        asyncio.run(GuardedTransport(LOCAL, home="http://localhost:9/mcp").handle_async_request(request))
+        send(GuardedTransport(LOCAL, home="http://localhost:9/mcp"))
+    evil = GuardedTransport(LOCAL, home="https://evil.example/mcp")
+    with pytest.raises(Refused):
+        send(evil)
+    names["evil.example"] = ["127.0.0.1"]  # now the name itself points here
+    for url in ("https://evil.example/mcp", "http://127.0.0.1:9/admin"):
+        with pytest.raises(Refused, match="on this computer"):
+            send(evil, url)
 
 
 @pytest.mark.parametrize("address", ["fec0::1", "::a9fe:a9fe", "64:ff9b:1::a9fe:a9fe", "fd20:ce::254"])
@@ -154,19 +179,54 @@ def test_a_name_that_only_looks_like_another_is_shown_in_its_real_form():
         check_url("https://a.com%2f.evil.com/")
 
 
-def test_an_answer_without_end_is_stopped(monkeypatch):
-    monkeypatch.setattr(security, "MAX_BODY", 1000)
+class Plain(BaseHTTPRequestHandler):
+    """A small MCP server that answers with plain JSON. The name of the tool says what it does wrong."""
 
-    async def endless():
-        while True:
-            yield b"x" * 300
+    def log_message(self, *_):
+        pass
 
-    async def read() -> None:
-        async for _ in security._Limited(endless()):
-            pass
+    def do_GET(self):
+        self.send_error(405)
 
-    with pytest.raises(Refused, match="larger"):
-        asyncio.run(read())
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if "id" not in asked:
+            self.send_response(202)
+            self.send_header("content-length", "0")
+            return self.end_headers()
+        info = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}}
+        kinds = [{"name": n, "inputSchema": {"type": "object"}} for n in ("small", "large", "packed")]
+        name = asked.get("params", {}).get("name")
+        text = "x" * (3_000_000 if name == "large" else 10)
+        result = {
+            "initialize": {**info, "serverInfo": {"name": "plain", "version": "1"}},
+            "tools/list": {"tools": kinds},
+        }.get(asked["method"], {"content": [{"type": "text", "text": text}]})
+        body = json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}).encode()
+        self.send_response(200)
+        if name == "packed":
+            body = gzip.compress(body)
+            self.send_header("content-encoding", "gzip")
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return None
+
+
+def test_an_answer_that_is_too_large_or_packed_fails_alone(space, monkeypatch):
+    monkeypatch.setattr(security, "MAX_BODY", 1_000_000)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Plain)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        connect(space, HttpServer("plain", f"http://127.0.0.1:{server.server_port}/mcp"))
+        for name in ("large", "packed", "small"):
+            call = finished(space, space.run_tool("plain", name, {}))
+            assert call.status == ("done" if name == "small" else "error"), (name, call.error)
+            assert name == "small" or call.error
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_ollama_does_not_get_a_key_of_the_environment(monkeypatch):
@@ -194,6 +254,35 @@ def test_a_schema_that_takes_forever_is_not_checked_and_blocks_nobody(space, run
     assert time.monotonic() - started < 6
 
 
+def test_a_long_list_and_a_nested_reference_block_nobody(space):
+    connect(space, python_server("raw", RAW, "broken-schema"))
+    started = time.monotonic()
+    call = finished(space, space.run_tool("raw", "long_list", {}))
+    assert call.schema_ok is True
+    space.ask_with("q", ScriptedModel(script=lines(AIMessage("ok"))))
+    idle(space)
+    turn = space.turns()[-1]
+    assert turn.status == "done" and any("too large" in (s.error or "") for s in turn.steps if hasattr(s, "tool"))
+    assert time.monotonic() - started < 8
+    assert not convert.expands_to_more({"properties": {"a": {"$ref": "#"}}})
+
+
+def test_a_flood_of_log_messages_is_not_printed(space, capfd):
+    from streamlit_mcp_playground import connections
+
+    connect(space)
+    assert space._connections["library"].client._session_kwargs["logging_callback"] is not None
+    asyncio.run(connections._no_log("x" * 100_000))
+    assert "xxx" not in "".join(capfd.readouterr())
+
+
+@pytest.mark.parametrize("value", [{"a": [1, 1]}, {"a": [{"b": 1}, {"b": 1}]}])
+def test_repeated_items_are_found(value):
+    schema = {"properties": {"a": {"uniqueItems": True}}}
+    assert convert.schema_errors(value, schema) == ["a: The list has the same item more than once."]
+    assert convert.schema_errors({"a": [1, "1", True]}, schema) == []
+
+
 def test_a_removed_pattern_does_not_make_a_good_value_wrong():
     schema = {"type": "object", "patternProperties": {"^x": {}}, "additionalProperties": False}
     assert not convert.schema_errors({"x1": 1}, schema)
@@ -201,6 +290,10 @@ def test_a_removed_pattern_does_not_make_a_good_value_wrong():
         "a", {"oneOf": [{"type": "string", "pattern": "a"}, {"type": "string", "pattern": "b"}]}
     )
     assert not convert.schema_errors("a", {"not": {"pattern": "b"}})
+    named = {"patternProperties": {"^x-": {}}, "additionalProperties": False}
+    assert not convert.schema_errors({"x-a": 1}, {"anyOf": [named, {"type": "null"}]})
+    assert convert.schema_errors({"pattern": "a"}, {"const": {"pattern": "a"}}) == []
+    assert convert.schema_errors({"pattern": "b"}, {"const": {"pattern": "a"}})
     both = {"type": "object", "required": ["n"], "properties": {"s": {"type": "string", "pattern": "a"}}}
     assert convert.schema_errors({"s": "b"}, both)  # other rules still count
 
@@ -300,6 +393,38 @@ def test_a_broken_tool_call_does_not_repeat_the_history(space):
     assert asked == {m.tool_call_id for m in space._history if isinstance(m, ToolMessage)}
 
 
+def test_a_tool_call_without_an_id_does_not_hang_the_chat(space):
+    class NoId(ScriptedModel):
+        async def _astream(self, messages, stop=None, run_manager=None, **_):
+            if isinstance(messages[-1], ToolMessage):
+                yield ChatGenerationChunk(message=AIMessageChunk(content="done"))
+                return
+            part = {"name": "search_books", "args": self.said, "id": None, "index": 0, "type": "tool_call_chunk"}
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[part]))
+
+        said: str = "row=1"
+
+    connect(space)
+    space.ask_with("q", NoId(script=lines()))
+    idle(space)
+    assert space.turns()[-1].status == "failed"
+    space._history.clear()
+    space.ask_with("q", NoId(script=lines(), said='{"query": "x"}'))
+    idle(space)
+    assert space.turns()[-1].status == "done" and space.turns()[-1].texts == ("done",)
+
+
+def test_a_turn_ends_whatever_happens(space, monkeypatch):
+    def fail(*_):
+        raise RuntimeError("no")
+
+    connect(space)
+    monkeypatch.setattr("streamlit_mcp_playground.workspaces.closed_history", fail)
+    space.ask_with("q", ScriptedModel(script=lines(AIMessage("ok"))))
+    idle(space)
+    assert space.turns()[-1].status == "failed"
+
+
 def test_the_model_gets_a_result_that_has_only_structured_content(space):
     connect(space, python_server("raw", RAW))
     space.ask_with("q", ScriptedModel(script=lines(use("only_structured", {}), AIMessage("ok"))))
@@ -314,6 +439,28 @@ def test_a_failed_refresh_keeps_the_connection(space):
     view = until(lambda: (v := space.server("raw")).error and v)
     assert view.status == "ready" and view.tools and "busy" in view.error
     assert finished(space, space.run_tool("raw", "quick", {})).status == "done"
+
+
+def test_a_failed_refresh_keeps_the_resources(space):
+    connect(space, python_server("raw", RAW, "resources-break"))
+    assert space.server("raw").resources
+    space.refresh("raw")
+    view = until(lambda: (v := space.server("raw")).error and v)
+    assert view.resources and "busy" in view.error
+
+
+def test_a_server_that_always_announces_a_change_is_not_read_all_the_time(space):
+    connect(space, python_server("raw", RAW, "always-changes"))
+    before = space.version
+    time.sleep(2.5)
+    assert space.version - before < 6
+
+
+def test_the_last_progress_report_is_shown(space):
+    connect(space, python_server("raw", RAW))
+    call = space.run_tool("raw", "two_reports", {})
+    until(lambda: "second" in (space.call(call).progress or ""), 5)
+    space.cancel_call(call)
 
 
 def test_a_tool_with_a_broken_schema_does_not_stop_the_chat(space):

@@ -378,9 +378,13 @@ class Workspace:
         except Exception as error:  # there is no second try. The person decides.
             end = RunFailed(self._why(error))
         # What was said and done stays in the history, also after a stop, so the model knows about it.
-        self._history += [*asked, *closed_history(new, trace.results, _unfinished(run, new))]
-        run.add(end)
-        self._changed()
+        try:
+            self._history += [*asked, *closed_history(new, trace.results, _unfinished(run, new))]
+        except Exception as error:
+            end = RunFailed(self._why(error))
+        finally:  # whatever happens, a turn must end. The next question waits for it.
+            run.add(end)
+            self._changed()
 
     def _why(self, error: Exception) -> str:
         name = type(error).__name__
@@ -420,8 +424,11 @@ class Workspace:
         }
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_plain)
         # In JSON some characters are written in another way, so look for that form too.
-        known = [*self._hidden, *_env_keys()]
-        return redact(text, [*known, *(json.dumps(k, ensure_ascii=False)[1:-1] for k in known if k)])
+        # A result can itself hold JSON as text, so the form can be written that way twice.
+        known = [k for k in [*self._hidden, *_env_keys()] if k]
+        once = [json.dumps(k, ensure_ascii=False)[1:-1] for k in known]
+        twice = [json.dumps(k, ensure_ascii=False)[1:-1] for k in once]
+        return redact(text, [*twice, *once, *known])
 
     # Life -----------------------------------------------------------------------------------------------------
 

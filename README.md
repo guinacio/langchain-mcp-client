@@ -70,6 +70,7 @@ Read this before you let other people use your copy.
 
 - The app has no login. By default it listens on `localhost` only and refuses other host names.
 - If you change the address so that others can reach the app, it turns off commands, OAuth, keys from the environment and addresses on its own computer. `MCP_PLAYGROUND_ALLOW_STDIO=1` and `MCP_PLAYGROUND_ALLOW_ENV_KEYS=1` turn two of these on again. With the first one, everybody who can open the app can run programs on that computer.
+- A reverse proxy in front of the app must pass on the `Host` header. The app compares it with the address of the page.
 - Addresses on a private network are refused until you set `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1`.
 - "Read only" is what the server says about its own tool. The app cannot check it. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
 - Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call is your protection.

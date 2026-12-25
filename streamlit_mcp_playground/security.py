@@ -217,6 +217,30 @@ async def resolve(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(entry[4][0]) for entry in found))
 
 
+class Home:
+    """The address that a person entered. Whether it is on this computer is decided once, at the first look.
+
+    Later the name could point to another place, and then it must not reach this computer.
+    """
+
+    def __init__(self, url: str) -> None:
+        self._url = httpx2.URL(url) if url else None
+        self._outside: bool | None = None
+
+    async def on_internet(self) -> bool:
+        if self._url is None:
+            return False
+        if self._outside is None:
+            port = self._url.port or (443 if self._url.scheme == "https" else 80)
+            found = await resolve(self._url.host, port)
+            self._outside = not all(_inner(ipaddress.ip_address(a)).is_loopback for a in found)
+        return self._outside
+
+
+class BadAnswer(Refused, httpx2.StreamError):
+    """An answer that the app does not read. The MCP library knows the second type, so only this request fails."""
+
+
 class GuardedTransport(httpx2.AsyncBaseTransport):
     """Checks each request, then connects to the address that was checked.
 
@@ -225,9 +249,9 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
     Proxy settings from the environment are not used, because a proxy would look the name up again.
     """
 
-    def __init__(self, rules: Rules, on_status: Callable[[int], None] | None = None, home: str = "") -> None:
+    def __init__(self, rules: Rules, on_status: Callable[[int], None] | None = None, home: Home | str = "") -> None:
         self._rules, self._on_status = rules, on_status
-        self._home = httpx2.URL(home) if home else None  # the address that the person entered
+        self._home = home if isinstance(home, Home) else Home(home)
         # One pool for each origin. A shared pool could reuse a TLS connection that was checked for another name.
         self._pools: dict[tuple[str, str, int], httpx2.AsyncHTTPTransport] = {}
 
@@ -235,18 +259,21 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
         url = request.url
         check_url(str(url))
         port = url.port or (443 if url.scheme == "https" else 80)
+        from_internet = await self._home.on_internet()
         addresses = await resolve(url.host, port)
-        from_internet = await self._from_internet(url)
         for address in addresses:
             check_address(address, url.scheme, self._rules, from_internet)
         key = (url.scheme, url.host, port)
         pool = self._pools.setdefault(key, httpx2.AsyncHTTPTransport())
+        # The size of an answer is counted before it is unpacked, so a packed one could be a thousand times larger.
+        headers = httpx2.Headers(request.headers)
+        headers["accept-encoding"] = "identity"
         failed: httpx2.ConnectError | httpx2.ConnectTimeout | None = None
         for address in addresses:
             pinned = httpx2.Request(
                 request.method,
                 url.copy_with(host=address.partition("%")[0]),
-                headers=request.headers,
+                headers=headers,
                 stream=request.stream,
                 extensions={**request.extensions, "sni_hostname": url.host},
             )
@@ -257,16 +284,12 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
                 continue
             if self._on_status:
                 self._on_status(response.status_code)
-            if not response.headers.get("content-type", "").startswith("text/event-stream"):
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                response.stream = _Packed(response.stream)
+            elif not response.headers.get("content-type", "").startswith("text/event-stream"):
                 response.stream = _Limited(response.stream)
             return response
         raise failed or httpx2.ConnectError("The name has no address.")
-
-    async def _from_internet(self, url: httpx2.URL) -> bool:
-        if self._home is None or url.host == self._home.host:
-            return False
-        port = self._home.port or (443 if self._home.scheme == "https" else 80)
-        return not any(_inner(ipaddress.ip_address(a)).is_loopback for a in await resolve(self._home.host, port))
 
     async def aclose(self) -> None:
         for pool in self._pools.values():
@@ -284,19 +307,29 @@ class _Limited(httpx2.AsyncByteStream):
         async for part in self._stream:
             size += len(part)
             if size > MAX_BODY:
-                raise Refused(f"The answer is larger than {MAX_BODY // 1024 // 1024} MB.")
+                raise BadAnswer(f"The answer is larger than {MAX_BODY // 1024 // 1024} MB.")
             yield part
 
     async def aclose(self) -> None:
         await self._stream.aclose()
 
 
+class _Packed(_Limited):
+    """Fails when it is read. The library expects such errors there, and keeps the connection."""
+
+    async def __aiter__(self):
+        raise BadAnswer("The server sent a compressed answer. The app asked for an uncompressed one.")
+        yield b""
+
+
 def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None, home: str = ""):
     """What FastMCP calls to make its HTTP client, for the server and for OAuth."""
 
+    start = Home(home)
+
     def factory(headers=None, timeout=None, auth=None, **_: Any) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(
-            transport=GuardedTransport(rules, on_status, home),
+            transport=GuardedTransport(rules, on_status, start),
             headers=headers,
             auth=auth,
             timeout=timeout or httpx2.Timeout(30.0, read=None),
