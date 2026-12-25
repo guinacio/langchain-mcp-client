@@ -1,6 +1,6 @@
-# Review of the three directions
+# Review of the directions
 
-I took the screenshots with Playwright, looked at each one, wrote down what looked unfinished, fixed it, and took them again. There were four rounds.
+I took the screenshots with Playwright, looked at each one, wrote down what looked unfinished, fixed it, and took them again. There were four rounds for directions 1, 2 and 3, and three for direction 4.
 
 To repeat the screenshots, start a direction and then run the script:
 
@@ -12,6 +12,8 @@ python shoot.py 1 8611
 ```
 
 `shoot.py` needs Playwright and its Chromium (`playwright install chromium`). To use another Chromium, set `CHROMIUM` to its path. It also prints page errors, cut-off text, sideways scrolling and requests to other sites.
+
+# Directions 1, 2 and 3
 
 ## Round 1
 
@@ -73,4 +75,46 @@ Run in all three directions, in Chromium only:
 
 - The title and the close icon of the dialog are drawn by Streamlit. In direction 3 the title is in the sans font, not the serif.
 - Windows narrower than 1024px, other browsers, keyboard use and screen readers were not checked.
-- Very long names, many servers and very large results were not tried.
+- Very long names, many servers and very large results were not tried in 1, 2 and 3.
+
+# Direction 4
+
+I compared each screen side by side with 1 and 2 in rounds 2 and 3.
+
+## Round 1
+
+| Found | Changed |
+|---|---|
+| The label "3 s" on the time axis broke into two lines. | It stays on one line. |
+| Numbers in the first table column did not start at the left edge. | Left-aligned. |
+| The "Sign in" button in the sidebar stuck out of its column. | Wider column. |
+| The count on the active page link had a contrast of 4.44 in dark mode. | It uses the main text color. |
+| The first-run cards were narrower than the chat box. | Same width. |
+| The chat box had smaller corners than the cards. | Larger corners in the theme. |
+| The two arguments in the approval sat in wide empty boxes. | The boxes fit their text. |
+| "Edit as JSON" looked as strong as "Decline" on another page. | It is a text button, as in 2. |
+
+## Round 2
+
+| Found | Changed |
+|---|---|
+| Balanced lines left the right half of a question bubble empty. | Normal line breaks and a narrower bubble. |
+| Answers ran over the whole width when the panel was closed. | At most 760px wide. |
+| A waiting call lost its gold color when it was open in the panel. | It stays gold. |
+| The chat was blank after "Start example". | A card says what is connected and links to the tools. |
+
+## Round 3
+
+I also ran it with 15 servers, long names and five arguments, one of them long.
+
+| Found | Changed |
+|---|---|
+| The new card and the status dot shared a class name, so the dots became large green shapes. | The card has its own name. |
+| Long tool names ran under the time bars. | They are cut, with the full name in a tooltip. |
+| A long tool name in the panel touched the close button. | It breaks into two lines. |
+
+## Checks after the last round
+
+The checks listed above for 1, 2 and 3 pass for 4 as well: six screenshots without errors, cut-off text, sideways scrolling or requests to other sites, contrast of at least 4.5, and working clicks. AppTest runs without an exception on Linux.
+
+Still open: the server name column is short, so similar long names look the same without the tooltip. Results with many rows were not tried.

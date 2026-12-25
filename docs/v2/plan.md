@@ -384,7 +384,7 @@ A stdio server is a command that runs on the host with the rights of the app. Th
 | Unit | Forms, URL rules, command rules, rendering, export. |
 | In memory | Tools, resources, prompts and elicitation against the example server. |
 | Integration | The same over real stdio and real HTTP. Lease, cleanup, stop, auth headers. |
-| Page | AppTest for each page with the fake model. |
+| Page | AppTest for each page with the fake model. See 9.1 for its limits. |
 | Browser | A few Playwright tests: reconnect, approval, elicitation, stop. |
 
 Each v1 problem in 2.2 that still applies gets a test. The most important ones: a tool runs once when streaming fails, the trace has the arguments, an unset field is not sent, and two sessions do not share a connection.
@@ -393,6 +393,35 @@ CI runs all of this on Linux, plus the unit and stdio tests on Windows and macOS
 
 **What I already ran:** the agent with approval, decline, elicitation and a full trace, on modern and legacy servers, with a fake model.
 **What nobody has run yet:** real provider calls, a real OAuth sign-in, Docker, Windows.
+
+### 9.1 AppTest and the design scripts
+
+On the owner's machine (Windows 11, Streamlit 1.69.0) AppTest timed out after 40 s on directions 1, 2 and 3. They worked in a browser there.
+
+**Ran**, on Linux with Python 3.12 and 3.13:
+
+- All four directions finish without an exception. A first run took 0.4 to 1.1 s, and 4.4 s in a new environment.
+- Another working folder, a second run, a page change, the dialog, the first-run state and pytest made no difference.
+- Turning on Streamlit's own Windows branches, or a cp1252 console, made no difference. That is not the same as a test on Windows.
+- **The cause is not found.** It does not happen here, and I have no Windows machine.
+
+What narrows it down:
+
+- **Ran**: after the timeout, AppTest asks the script to stop and waits for its thread. A script that slept for 7 s with a timeout of 2 s gave the timeout error after 7 s. A script that is blocked for good never gives the error. So if the error came from AppTest itself, the script was slow or ran again and again. It was not stuck.
+- **Ran**: on the first run, the script thread also imports pandas, NumPy and pyarrow, about 530 imports. That time counts against the timeout. A slow first import, for example with a virus scanner, would fit. This is a guess.
+
+To find out, run this on the Windows machine. After 10 seconds it prints where each thread is:
+
+```
+cd docs/v2/design
+uv run --no-project --with streamlit==1.69.0 python apptest.py 4
+```
+
+What it means for the page tests:
+
+- Import pandas in `conftest.py`, before the first AppTest, so that the import is not part of the timeout. Set a timeout of 30 s.
+- Run one AppTest on Windows in CI from the first step of the work. If it still times out, page tests stay on Linux, and Windows uses the browser tests.
+- **Ran**: AppTest sees our component as an unknown element. It cannot click "Allow once", "Use in chat" or a page link. Page tests set the state or call the command function, then check the state. Real clicks belong in the browser tests.
 
 ## 10. Keeping v1
 
@@ -437,19 +466,19 @@ Why I recommended A: it is the easiest to understand on first use and the easies
 
 ## 13. The design of A
 
-Three directions, each a script with fake data. They keep the structure of A: servers in the sidebar, one page for each job. All three have a side panel with the full details of a call, and "Use in chat" on a manual result.
+Four directions, each a script with fake data. They keep the structure of A: servers in the sidebar, one page for each job. All of them have a side panel with the full details of a call, and "Use in chat" on a manual result.
 
 To run one:
 
 ```
-cd docs/v2/design/1
+cd docs/v2/design/4
 uvx --from streamlit==1.69.0 streamlit run app.py
 ```
 
-Add `?state=empty` to the address to see the first run.
+Add `?state=empty` to the address to see the first run. The scripts need Python 3.12 or newer. On 3.11 they stop with a syntax error, because they reuse quotes inside f-strings. The v2 code must avoid that, or section 6 must ask for 3.12.
 [`design/review.md`](design/review.md) lists what each review round found.
 
-### 13.1 The directions
+### 13.1 The first three directions
 
 | | 1, "Instrument" | 2, "Studio" | 3, "Folio" |
 |---|---|---|---|
@@ -463,9 +492,32 @@ Add `?state=empty` to the address to see the first run.
 | Other pages | [tools](design/1/tools.png), [add server](design/1/add-server.png), [first run](design/1/first-run.png) | [tools](design/2/tools.png), [add server](design/2/add-server.png), [first run](design/2/first-run.png) | [tools](design/3/tools.png), [add server](design/3/add-server.png), [first run](design/3/first-run.png) |
 | Weak | The least warm of the three. | Cards use space. Many servers make the sidebar scroll early. It has the most custom CSS on Streamlit's own layout. | Large text and result tables make a long chat long. The colors are a strong choice that not everyone will like. |
 
-**Recommendation: 1.** Its main element carries information that a tester needs: the order of the calls, how long each one took, and which one waits. It also fits the most tools and servers on a screen. Choose 2 if a friendly first impression matters more than density.
+The owner's verdict: "I liked 1 precision and info density with 2 design. could we have a mix of the 2?" Direction 4 is the answer.
 
-Direction 1 needs one addition to the types in 7.2: a `ModelStep` event with a start time and a duration, so that the time axis can show the model as well as the tools.
+**Direction 4, "Workbench".** [Chat](design/4/chat.png), [dark](design/4/chat-dark.png), [small](design/4/chat-small.png), [tools](design/4/tools.png), [add server](design/4/add-server.png), [first run](design/4/first-run.png).
+
+| From 1 | From 2 | New, or a choice between them |
+|---|---|---|
+| One row for each model and tool step, on one time axis for the turn, with durations in one column | Figtree and JetBrains Mono, sage and evergreen, light and dark | The time axis has a scale in seconds, and a row for the model's last step. |
+| Exact tool names in monospace. The friendly title is only in the approval question. | Raised cards and round buttons | One card for a whole list, not one for each row. Corners are 12px, not 16 to 24px. |
+| Transport and tool count in the server list | A color and an icon for each server | The color is also the color of the time bars. The connection state is a dot on the icon. |
+| Counts on the page links | The page switcher | It starts at the left edge of the content, so it does not move when the panel opens. |
+| Facts, arguments, result, request and response in the side panel, all visible together | The floating panel and its segment buttons | The four facts are in one row. |
+| Row height in the tool list, and one line for the result status | Question bubbles, and an approval card with a gold edge | Arguments are small labels that wrap. "Changes data" and "Destructive" are written out. Read only tools have no mark in the list. |
+
+At 1440x900 with the panel open, the chat shows both turns, both traces and the whole approval card. In 1 the approval card ends at 679px from the top. In 4 it ends at 728px, and the two time scales (44px) and the extra model row (24px) account for that. The chat box starts at 820px in both.
+
+What it gives up:
+
+- The larger type and wide spacing of 2.
+- The arguments below each call in the chat. They are in the panel and in the approval.
+- The kind of a read only call in the trace. 1 shows an icon for it.
+- The pill shape of the chat box. It uses the corners from the theme, so that no selector names a Streamlit internal.
+- Room for long names. In the trace and the server list they are cut, with the full name in a tooltip.
+
+**Recommendation: 4.**
+
+Directions 1 and 4 need one addition to the types in 7.2: a `ModelStep` event with a start time and a duration, so that the time axis can show the model as well as the tools.
 
 ### 13.2 How it is built
 
@@ -488,7 +540,7 @@ The component puts HTML in the page. The mock-ups escape every value with `html.
 
 Our own class names (`.mcp ...`) and the `st-key-...` classes, which Streamlit documents, are not in this list.
 
-**Selectors that name a Streamlit internal: one.**
+**Selectors that name a Streamlit internal: none in 4, one in 2.**
 
 | Selector | Where | Why | If it breaks |
 |---|---|---|---|
@@ -498,24 +550,25 @@ Our own class names (`.mcp ...`) and the `st-key-...` classes, which Streamlit d
 
 | Rule | Where | It assumes | If it breaks |
 |---|---|---|---|
-| `.mcp .brand` negative top margin | 1, 2, 3 | The height of the empty sidebar header | The app name moves up or down. It could be cut off. |
+| `.mcp .brand` negative top margin | 1, 2, 3, 4 | The height of the empty sidebar header | The app name moves up or down. It could be cut off. |
 | `.mcp .top` margin and padding of `5rem` | 1 | The side padding of the main area | The line under the tabs is too short or too long. |
-| `.st-key-v-nav` `position: sticky` | 1, 2 | No scrolling box between the element and the main area | The page links scroll away. |
+| `.st-key-v-nav` `position: sticky` | 1, 2, 4 | No scrolling box between the element and the main area | The page links scroll away. |
 | `.st-key-v-nav` negative margin and `calc(100% + 4rem)` | 2 | The top padding from our theme, and an element that may be wider than its column | Cards show at the edges when they scroll under the links. |
-| `.st-key-thread-open`, `.st-key-composer-open` and, in 2, `.mcp .top.beside`: `calc(var(--panel) - N px)` | 1, 2, 3 | The side padding of the main area | The gap between chat and panel changes. |
-| `.st-key-composer`, `.st-key-composer-open` negative bottom margin | 1, 2, 3 | The bottom padding of `st.bottom` | The chat box sits higher, or is cut off. |
-| `.st-key-session` `position: absolute` with a fixed width | 1, 2, 3 | The sidebar content is the positioned parent, and the sidebar has its default width | The two selects move, or no longer line up with the list. |
-| `.st-key-panel` `position: fixed` and `z-index: 100` | 1, 2, 3 | No parent with a transform, and lower layers below 100 | The panel is placed wrong or is covered. |
+| `.st-key-thread-open`, `.st-key-composer-open` and, in 2, `.mcp .top.beside`: `calc()` with the panel width | 1, 2, 3, 4 | The side padding of the main area. In 4 it is one variable, `--side-pad`. | The gap between chat and panel changes. |
+| `.st-key-composer`, `.st-key-composer-open` negative bottom margin | 1, 2, 3, 4 | The bottom padding of `st.bottom` | The chat box sits higher, or is cut off. |
+| `.st-key-session` `position: absolute` with a fixed width | 1, 2, 3, 4 | The sidebar content is the positioned parent, and the sidebar has its default width | The two selects move, or no longer line up with the list. |
+| `.st-key-panel` `position: fixed` and `z-index: 100` | 1, 2, 3, 4 | No parent with a transform, and lower layers below 100 | The panel is placed wrong or is covered. |
 | `.st-key-form-actions button p`, `.st-key-dialog-actions button p` | 1, 2, 3 | A button label is a `p` | Labels are less bold. |
+| `.st-key-form-actions *`, `.st-key-dialog-actions *` | 4 | The weight is set by a normal rule, not inline | Labels are less bold. |
 | `.st-key-say-... p` | 3 | Markdown text is a `p` | Answers use the sans font. |
-| `light-dark()` | 1, 2, 3 | Streamlit sets `color-scheme` on the app | Dark mode shows light colors in our parts. This is the worst case. |
-| `--st-background-color` read as a hex value, in `kit.py` | Dialogs in 1, 2, 3 | The format of this theme variable | The dialog text can get the wrong colors, or the script stops. |
+| `light-dark()` | 1, 2, 3, 4 | Streamlit sets `color-scheme` on the app | Dark mode shows light colors in our parts. This is the worst case. |
+| `--st-background-color` read as a hex value, in `kit.py` | Dialogs in 1, 2, 3, 4 | The format of this theme variable | The dialog text can get the wrong colors, or the script stops. |
 
 **On a Streamlit upgrade:** pin the version, run [`design/shoot.py`](design/shoot.py) and compare the screenshots before the pin moves. In v2, two of these should go away: pass the theme type from Python with `st.context.theme.type` in place of the last two rows, and keep all spacing numbers as variables at the top of `style.css`.
 
 ## 14. Questions for the owner
 
-1. **Which design direction?** Recommendation: 1, "Instrument".
+1. **Is direction 4 the design for v2?** Recommendation: yes.
 2. **Drop SSE?** Recommendation: yes. It is deprecated, and FastMCP still has an SSE transport if users ask for it later. People with SSE-only servers can use the v1 tag.
 3. **Is the beta `langchain.mcp` acceptable?** Recommendation: yes, one function in one file, with a tested version range. The old adapter is not maintained and does not allow `mcp` 2.
 4. **Will there be a public hosted demo?** Recommendation: not at first. If yes later, only the example server and the scripted model, with stdio off.
