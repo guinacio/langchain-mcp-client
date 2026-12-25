@@ -1,6 +1,7 @@
 """Chat turns with a scripted model. Most of the problems of v1 were here."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -183,6 +184,70 @@ def test_two_calls_in_one_step(space):
     space.answer(Answer(by_loan[902].id, "decline"))
     space.answer(Answer(by_loan[881].id, "accept"))
     assert {c.arguments["loan_id"]: c.status for c in calls(turn(space))} == {881: "done", 902: "declined"}
+
+
+def together(*wanted: tuple[str, dict]) -> AIMessage:
+    """Several calls in one step."""
+    return AIMessage("", tool_calls=[{"name": n, "args": a, "id": f"c{i}"} for i, (n, a) in enumerate(wanted)])
+
+
+def test_a_call_waits_for_the_earlier_ones_of_its_step(space):
+    """A browser gave a picture of the old page, while the person still thought about the click to the new one."""
+    connect(space, ODD)
+    say(space, "go", together(("delete_row", {"row": 1}), ("count_deleted", {})), AIMessage("ok"))
+    ask = until(space.asks)[0]
+    time.sleep(0.5)
+    assert [c.status for c in calls(space.turns()[-1])] == ["waiting"]
+    space.answer(Answer(ask.id, "accept"))
+    view = turn(space)
+    assert [(c.tool, c.status) for c in calls(view)] == [("delete_row", "done"), ("count_deleted", "done")]
+    assert calls(view)[1].content[0].text == "1 deleted"
+    assert calls(view)[1].offset_ms >= calls(view)[0].offset_ms + calls(view)[0].duration_ms
+
+
+@pytest.mark.parametrize("first", ["accept", "decline"])
+def test_an_allowed_call_runs_after_the_earlier_ones(space, first):
+    connect(space, ODD)
+    say(space, "go", together(("delete_row", {"row": 1}), ("delete_row", {"row": 2})), AIMessage("ok"))
+    asks = {a.arguments["row"]: a for a in until(lambda: len(space.asks()) == 2 and space.asks())}
+    space.answer(Answer(asks[2].id, "accept"))
+    time.sleep(0.5)
+    assert [c.status for c in calls(space.turns()[-1])] == ["waiting", "waiting"]
+    space.answer(Answer(asks[1].id, first))
+    found = {c.arguments["row"]: c.content[0].text if c.content else c.status for c in calls(turn(space))}
+    done = {1: "deleted 1, 1 in total", 2: "deleted 2, 2 in total"}
+    assert found == (done if first == "accept" else {1: "declined", 2: "deleted 2, 1 in total"})
+
+
+def test_a_stop_ends_a_call_that_waits_for_its_turn(space):
+    connect(space, ODD)
+    say(space, "go", together(("delete_row", {"row": 1}), ("delete_row", {"row": 2})), AIMessage("never"))
+    asks = {a.arguments["row"]: a for a in until(lambda: len(space.asks()) == 2 and space.asks())}
+    space.answer(Answer(asks[2].id, "accept"))
+    until(lambda: len(space.asks()) == 1)
+    space.stop()
+    view = turn(space)
+    assert (view.status, [c.status for c in calls(view)]) == ("stopped", ["cancelled", "cancelled"])
+
+
+def test_calls_that_only_read_run_together(space):
+    connect(space)
+    report = [("yearly_report", {"year": year, "seconds": 1.5}) for year in (2024, 2025)]
+    say(space, "go", together(*report), AIMessage("ok"))
+    first, second = calls(turn(space))
+    assert (first.status, second.status) == ("done", "done")
+    assert second.offset_ms < first.offset_ms + first.duration_ms
+
+
+def test_a_declined_call_tells_the_model_that_nothing_happened(space):
+    """A model that only read "declined" said that it had created the file."""
+    connect(space, ODD)
+    say(space, "go", use("delete_row", {"row": 1}), AIMessage("ok"))
+    space.answer(Answer(until(space.asks)[0].id, "decline"))
+    turn(space)
+    (told,) = (m for m in space._history if isinstance(m, ToolMessage))
+    assert told.status == "error"
+    assert "declined" in told.text and "did not run" in told.text and "nothing was changed" in told.text
 
 
 def test_an_endless_model_is_stopped(space, monkeypatch):

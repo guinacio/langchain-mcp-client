@@ -19,7 +19,8 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 
 - The owner looks at it. Then it can replace `main`.
 - Tried by the owner on Windows: the tests, and one full turn with Anthropic (`claude-haiku-4-5`, a tool call and an approval, 2026-12-25).
-- Not tried by anyone: OpenAI, Google and Ollama with a real key or model, OAuth with a real provider, and macOS by hand.
+- Tried on Windows on the same day, with `claude-haiku-5-5` and `gpt-4.1-mini`: the example server, the filesystem, time, fetch and Playwright servers over stdio, and DeepWiki over HTTP.
+- Not tried by anyone: Google and Ollama with a real key or model, OAuth with a real provider, and macOS by hand.
 - Open question for the owner: should **Always ask** be the default? A read only tool runs without a question and can still send data out. The README and the help text say so now.
 
 ## Decided during the build
@@ -69,6 +70,8 @@ What the plan did not say, or what changed.
 | `Home` decides from the lookup of the first request to the server, one for each connection and its sign-in. A name that later changes between this computer and another place is refused. | Two lookups could give two answers. |
 | The 100,000 characters that a model gets count for the whole result, also for an error. Pictures have 20 million characters of base64. | The limit was for each block. |
 | A typed key is refused when `OPENAI_CUSTOM_HEADERS` or `ANTHROPIC_CUSTOM_HEADERS` has a key. Google never uses Vertex AI. | These variables replaced the typed key with the key of the operator. |
+| Calls of one step to the same server run in the order of the model. Only calls that just read run at the same time. The questions for them can still be open together. | A picture of the browser was taken while the person still thought about the call that opened the page. The model then got the old page. |
+| After "Decline", the model is told that the call did not run and that nothing was changed. | With only "declined", `gpt-4.1-mini` said in 19 of 20 tries that it had created the file. With this text, in 0 of 20. |
 
 ## Reviews
 

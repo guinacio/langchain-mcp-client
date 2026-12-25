@@ -44,7 +44,7 @@ Choose a model at the bottom left.
 
 A key that you type stays in memory until the session ends.
 
-Anthropic was tried with a real key: one full turn with a tool call and an approval, with `claude-haiku-4-5` on Windows, on 2026-12-25. OpenAI, Google and Ollama have not been tried yet. The tests use a scripted model and a small stand-in for the provider addresses.
+Anthropic and OpenAI were tried with real keys on Windows on 2026-12-25: full turns with tool calls and approvals, with `claude-haiku-4-5`, `claude-haiku-5-5` and `gpt-4.1-mini`. Google and Ollama have not been tried yet. The tests use a scripted model and a small stand-in for the provider addresses.
 
 ## Servers
 

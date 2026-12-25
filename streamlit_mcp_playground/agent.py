@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import re
@@ -146,6 +147,8 @@ class Trace(AgentMiddleware):
         self._numbers = itertools.count(1)
         self.step = ""
         self.results: dict[str, ToolMessage] = {}
+        self._earlier: dict[str, list[asyncio.Event]] = {}  # for each call of this step, what it waits for
+        self._ended: dict[str, asyncio.Event] = {}
 
     def add(self, event: Any) -> None:
         self._run.add(event)
@@ -172,11 +175,37 @@ class Trace(AgentMiddleware):
                 if isinstance(message, AIMessage):
                     for call in [*message.tool_calls, *message.invalid_tool_calls]:
                         call["id"] = call["id"] or f"call_{uuid4().hex}"  # each result must name its call
+                    self._line_up(message.tool_calls)
             return answer
         finally:
             self.add(ModelStepChanged(replace(step, duration_ms=clock.ms - step.offset_ms)))
 
+    def _line_up(self, calls: list[Any]) -> None:
+        """Decide which calls of one step wait for each other. The library starts all of them together.
+
+        A server can hold state, such as an open page. So its calls run in the order of the model, also when a person
+        first has to allow one of them. Calls that only read can run at the same time.
+        """
+        self._earlier, self._ended = {}, {}
+        lines: dict[str, list[tuple[bool, asyncio.Event]]] = {}
+        for call in calls:
+            found = self._offered.get(call["name"])
+            if found is None or call["id"] in self._ended:
+                continue
+            reads = kind_of(self._now(found) or found.info) == "read"
+            line = lines.setdefault(found.connection.view.server.name, [])
+            self._earlier[call["id"]] = [end for only_read, end in line if not (only_read and reads)]
+            self._ended[call["id"]] = end = asyncio.Event()
+            line.append((reads, end))
+
     async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
+        try:
+            return self._keep(await self._run_call(request, handler))
+        finally:
+            if end := self._ended.get(request.tool_call["id"]):
+                end.set()
+
+    async def _run_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         wanted = request.tool_call
         found = self._offered.get(wanted["name"])
         call = ToolCall(
@@ -193,22 +222,32 @@ class Trace(AgentMiddleware):
         if found is None:
             text = "There is no tool with this name."
             self.update(replace(call, status="error", error=text, duration_ms=0))
-            return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
+            return ToolMessage(text, tool_call_id=wanted["id"], status="error")
         # The server can change its tools in the middle of a turn. The rule is about what the tool is now.
         info = self._now(found)
         if info and must_ask(info, self._policy()):
             allowed = await self._ask(replace(call, status="waiting", kind=kind_of(info)), info)
             if not allowed:
-                text = "The person declined this call. Do not try it again unless they ask."
-                return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
+                # Without "did not run", some models say that they did it.
+                text = "The person declined this call, so it did not run and nothing was changed. "
+                text += "Do not try it again unless they ask."
+                return ToolMessage(text, tool_call_id=wanted["id"], status="error")
             call = replace(call, asked=True, kind=kind_of(info))
+        if earlier := self._earlier.get(wanted["id"]):
+            try:
+                for end in earlier:
+                    await end.wait()
+            except asyncio.CancelledError:
+                self.update(replace(call, status="cancelled", duration_ms=0))
+                raise
+            call = replace(call, started_at=datetime.now(UTC), offset_ms=self._run.clock.ms)
         if info is None or self._now(found) != info:
             text = "The server changed or removed this tool, so the call did not run."
             self.update(replace(call, status="error", error=text, duration_ms=0))
-            return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
+            return ToolMessage(text, tool_call_id=wanted["id"], status="error")
         token = _running.set(Running(call, turn_clock=self._run.clock))
         try:
-            return self._keep(await handler(request))
+            return await handler(request)
         finally:
             _running.reset(token)
 

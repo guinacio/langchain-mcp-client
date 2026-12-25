@@ -42,6 +42,12 @@ def delete_row(row: int) -> str:
     return f"deleted {row}, {rows['deleted']} in total"
 
 
+@server.tool(annotations={"readOnlyHint": True})
+def count_deleted() -> str:
+    """Reads what `delete_row` changed."""
+    return f"{rows['deleted']} deleted"
+
+
 @server.tool(annotations={"destructiveHint": True})
 def send(body: Annotated[str, Field(max_length=5000)]) -> str:
     """A tool that asks first, also on the Tools page."""
