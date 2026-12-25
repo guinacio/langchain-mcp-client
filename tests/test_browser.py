@@ -292,6 +292,55 @@ def test_a_command_that_fails_says_why(page: Page) -> None:
     expect(page.locator(".st-key-panel")).to_contain_text("no such thing")
 
 
+def test_the_panel_closes_with_escape_and_with_a_click_beside_it(page: Page) -> None:
+    start_example(page)
+    row = page.locator(".servers .server")
+    panel = page.locator(".st-key-panel")
+    row.click()
+    expect(panel).to_contain_text("The example server")
+    page.keyboard.press("Escape")
+    expect(panel).to_have_count(0)
+    expect(row).to_be_focused()
+    go(page, "Tools")
+    row.click()
+    expect(panel).to_be_visible()
+    page.mouse.click(520, 210)  # a tool in the list, under the dimmed page
+    expect(panel).to_have_count(0)
+    expect(page.locator(".head h1")).to_have_text("search_books")
+
+
+@pytest.mark.parametrize("width", [800, 1024, 1280])
+def test_nothing_covers_the_page_switch(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    start_example(page)
+    page.locator(".try").first.click()
+    page.locator(".step.call").click()
+    expect(page.locator(".st-key-panel")).to_be_visible()
+    for _ in range(2):  # with the panel and without
+        tabs = page.locator(".top > div").bounding_box()
+        export = page.get_by_role("button", name="Export").bounding_box()
+        assert export["x"] >= tabs["x"] + tabs["width"] or export["y"] >= tabs["y"] + tabs["height"]
+        page.keyboard.press("Escape")
+        expect(page.locator(".st-key-panel")).to_have_count(0)
+
+
+def test_a_provider_can_be_chosen_after_its_model(page: Page) -> None:
+    """The label of an option once changed with the model. Streamlit then gave back a label, not a provider."""
+    start_example(page)
+    for turn in range(2):
+        page.get_by_role("combobox", name="Model").first.click()
+        page.get_by_role("option", name="Ollama").click()
+        if turn == 0:  # later the app remembers the settings
+            dialog = page.get_by_role("dialog")
+            dialog.get_by_role("combobox", name="Model").fill("tiny")
+            page.keyboard.press("Enter")
+            dialog.get_by_role("button", name="Use this model").click()
+        expect(page.locator(".chosen")).to_contain_text("tiny")
+        page.get_by_role("combobox", name="Model").first.click()
+        page.get_by_role("option", name="Scripted demo").click()
+        expect(page.locator(".chosen")).to_have_count(0)
+
+
 def test_waiting_visitors_do_not_block_others(app: str, browser: Browser) -> None:
     """A page with an open question looks for news all the time. Six of them once stopped the whole server."""
     contexts = [browser.new_context() for _ in range(6)]

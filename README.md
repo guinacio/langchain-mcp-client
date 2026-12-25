@@ -5,7 +5,7 @@ An app to try out servers that use the [Model Context Protocol](https://modelcon
 - Connect to a server: a command on your computer (stdio) or an address (Streamable HTTP).
 - Run its tools by hand, read its resources, fill in its prompts.
 - Let a model use the tools, and see each step: what was called, with which arguments, how long it took and what came back.
-- Decide which calls may run. By default the app asks before each tool that the server does not mark as read only.
+- Decide which calls may run. In the chat, the app asks by default before each tool that the server does not mark as read only.
 
 ![A chat turn. The trace shows each step, a card asks before a loan is renewed, and a panel shows the details of one call.](docs/screenshots/chat.png)
 
@@ -52,7 +52,7 @@ The four providers have not been tried with real keys yet. The tests use a scrip
 
 **Connect to a URL.** Sign in with nothing, a bearer token, a header of your choice, or OAuth.
 
-**Save list** writes your servers to a JSON file with an `mcpServers` list. Tokens are not in the file. **Import a list** reads such a file. Imported servers do not start by themselves.
+**Save list** writes your servers to a JSON file with an `mcpServers` list. The file has no token that you typed in a token field. It has addresses and arguments as you typed them, so do not put a secret there. **Import a list** reads such a file. Imported servers do not start by themselves.
 
 ![The dialog to add a server shows the exact command before it runs.](docs/screenshots/add-server.png)
 
@@ -69,8 +69,9 @@ A server can ask you something while a tool runs (elicitation). The question app
 Read this before you let other people use your copy.
 
 - The app has no login. By default it listens on `localhost` only and refuses other host names.
-- If you change the address so that others can reach the app, it turns off commands, private network addresses, OAuth and keys from the environment. Three variables turn some of this on again: `MCP_PLAYGROUND_ALLOW_STDIO`, `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS` and `MCP_PLAYGROUND_ALLOW_ENV_KEYS`. With the first one, everybody who can open the app can run programs on that computer.
-- "Read only" is what the server says about its own tool. The app cannot check it. Choose **Always ask** for a server that you do not trust.
+- If you change the address so that others can reach the app, it turns off commands, OAuth, keys from the environment and addresses on its own computer. `MCP_PLAYGROUND_ALLOW_STDIO=1` and `MCP_PLAYGROUND_ALLOW_ENV_KEYS=1` turn two of these on again. With the first one, everybody who can open the app can run programs on that computer.
+- Addresses on a private network are refused until you set `MCP_PLAYGROUND_ALLOW_PRIVATE_URLS=1`.
+- "Read only" is what the server says about its own tool. The app cannot check it. Choose **Always ask** for a server that you do not trust. On the Tools page you run each tool yourself, so there the app asks only before a destructive one.
 - Text from a server can try to steer the model. The model may then ask for calls that you did not want. The question before a call is your protection.
 - Texts from servers are shown as text, never as HTML. Images in answers of a model become links, so that they do not load by themselves.
 

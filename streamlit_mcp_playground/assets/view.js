@@ -91,6 +91,29 @@ function look(root) {
   });
 }
 
+// Escape, and a click beside the panel, close it. Then the focus goes back to where it was.
+let opener = null;
+function closePanel(event) {
+  const panel = document.querySelector(".st-key-panel");
+  if (!panel || document.querySelector("[role=dialog]")) return;
+  if (event.type === "keydown") {
+    if (event.key !== "Escape" || event.defaultPrevented || event.target.matches?.("input, textarea")) return;
+  } else {
+    // Only where the page behind the panel is dimmed. There a click must not reach what is under it.
+    const dimmed = innerWidth <= 1200 || document.querySelector(".st-key-list");
+    if (!dimmed || panel.contains(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type !== "click") return;
+  }
+  panel.querySelector(".close")?.click();
+}
+if (window._mcpClose) for (const type of ["keydown", "pointerdown", "mousedown", "click"]) {
+  document.removeEventListener(type, window._mcpClose, true);
+}
+window._mcpClose = closePanel;
+for (const type of ["keydown", "pointerdown", "mousedown", "click"]) document.addEventListener(type, closePanel, true);
+
 export default function ({ data, parentElement, setTriggerValue }) {
   let root = parentElement.querySelector(":scope > .mcp");
   if (!root) {
@@ -105,6 +128,9 @@ export default function ({ data, parentElement, setTriggerValue }) {
   root.onclick = (event) => {
     let el = event.target;
     while (el && el !== root && !el._act) el = el.parentNode;
-    if (el && el !== root && !el.disabled) setTriggerValue("act", el._act);
+    if (!el || el === root || el.disabled) return;
+    if (["call", "server"].includes(el._act[0])) opener = el;
+    if (el._act[0] === "close" && opener) setTimeout(() => opener?.isConnected && opener.focus(), 50);
+    setTriggerValue("act", el._act);
   };
 }

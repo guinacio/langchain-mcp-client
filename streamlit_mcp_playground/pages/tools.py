@@ -93,8 +93,8 @@ def _outcome(server: ServerView, tool: ToolInfo) -> None:
     call = _last(server, tool)
     if call is None:
         return
-    for ask in workspace().asks():
-        if ask.call_id == call.id:
-            parts.question(ask)
+    asks = [ask for ask in workspace().asks() if ask.call_id == call.id]
+    for ask in asks:
+        parts.question(ask)
     if call.status != "waiting":
-        view(render.outcome(call), "out")
+        view(render.outcome(call, asking=bool(asks)), "out")

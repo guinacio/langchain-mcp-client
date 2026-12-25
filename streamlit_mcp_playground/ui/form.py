@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import zlib
 from typing import Any
 
 import streamlit as st
@@ -35,6 +36,9 @@ def draw(fields: list[Field], key: str) -> dict[str, Any]:
 
 
 def _one(field: Field, key: str) -> Any:
+    # A field that changed on the server is a new field. An old value could be impossible now.
+    limits = json.dumps([field.kind, field.labels, field.minimum, field.maximum, field.default], default=str)
+    key = f"{key}|{zlib.crc32(limits.encode())}"
     # A widget that is not on the page loses its value. Keep a copy for the way back.
     if key not in state and key in state.saved:
         state[key] = state.saved[key]

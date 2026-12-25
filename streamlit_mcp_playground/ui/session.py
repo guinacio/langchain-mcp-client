@@ -251,10 +251,8 @@ def open_dialog(way: str, server: Server | None = None) -> None:
 
     state["new-name"] = server.name
     if isinstance(server, HttpServer):
-        view = workspace().server(server.name)
-        wants_token = view is not None and view.status == "needs_sign_in" and server.auth == "none"
         state["new-url"] = server.url
-        state["new-auth"] = "bearer" if wants_token else server.auth
+        state["new-auth"] = server.auth
         state["new-header"], state["new-client"] = server.header_name or "", server.client_id or ""
     else:
         state["new-command"], state["new-args"] = server.command, join_args(server.args)

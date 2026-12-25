@@ -44,10 +44,11 @@ def sidebar() -> None:
 
 def _model() -> None:
     labels = {name: provider.label for name, provider in models.PROVIDERS.items()}
-    labels |= {name: f"{labels[name]} / {choice.model}" for name, choice in state.choices.items()}
 
     def changed() -> None:
         wanted = state.provider
+        if wanted not in labels:
+            return
         if wanted == "demo" or wanted in state.choices:
             state.choice = state.choices.get(wanted) or models.ModelChoice()
         else:
@@ -58,7 +59,8 @@ def _model() -> None:
         state.provider = state.choice.provider
     st.selectbox("Model", list(labels), format_func=labels.get, key="provider", on_change=changed)
     if state.choice.provider != "demo":
-        view(button("link", ["setup"], "Model settings"), "model-settings")
+        name = h("span", {"title": state.choice.model}, state.choice.model)
+        view(h("div", {"class": "chosen"}, name, button("link", ["setup"], "Change")), "model-settings")
 
 
 def _policy() -> None:

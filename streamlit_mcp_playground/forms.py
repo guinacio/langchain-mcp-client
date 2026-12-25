@@ -137,6 +137,10 @@ def _label(value: Any) -> str:
 
 
 def _choice(base: dict[str, Any], values: tuple[Any, ...], labels: tuple[str, ...]) -> Field:
+    if len(set(labels)) < len(labels):  # such as 1 and "1". A person must see the difference.
+        labels = tuple(json.dumps(v, ensure_ascii=False) for v in values)
+    if len(set(labels)) < len(labels):
+        labels = tuple(f"{label} ({n})" for n, label in enumerate(labels, 1))
     default = base["default"] if base["default"] in values else None
     return Field(**{**base, "kind": "choice", "default": default, "choices": values, "labels": labels})
 

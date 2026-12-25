@@ -51,9 +51,9 @@ def _server() -> None:
 def _buttons(label: str, disabled: bool = False) -> bool:
     with st.container(horizontal=True, horizontal_alignment="right", key="dialog-actions"):
         if not state.editing and state.adding != "import" and not state.setup:
-            st.button(
-                "Import a list", type="tertiary", key="dialog-import", on_click=lambda: state.update(adding="import")
-            )
+            if st.button("Import a list", type="tertiary", key="dialog-import"):
+                state.adding = "import"
+                st.rerun()  # the whole page, because the title of the dialog changes too
         if st.button("Cancel", key="dialog-cancel"):
             close_dialog()
             st.rerun()
@@ -144,6 +144,9 @@ def _joined(nodes: list[Node]) -> list[Node | str]:
 
 def _http() -> None:
     space = workspace()
+    now = space.server(state.editing) if state.editing else None
+    if now and now.status == "needs_sign_in":
+        view(h("p", {"class": "quiet"}, "This server asks for a sign-in. Choose the way below."), "sign-in-about")
     name, auth = st.columns(2)
     name.text_input("Name", placeholder="docs", key="new-name")
     kinds = [k for k in AUTH if k != "oauth" or not space.rules.shared]
@@ -198,7 +201,11 @@ def _import() -> None:
             problem = str(error)
     if servers:
         view(
-            render.fields({s.name: s.url if isinstance(s, HttpServer) else render.command(s) for s in servers}),
+            h(
+                "div",
+                {"class": "imported"},
+                render.fields({s.name: s.url if isinstance(s, HttpServer) else render.command(s) for s in servers}),
+            ),
             "import-list",
         )
     if notes:

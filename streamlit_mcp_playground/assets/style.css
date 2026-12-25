@@ -53,6 +53,8 @@
 .mcp .chip { height: 24px; padding: 0 10px; font-size: 12.5px; background: var(--gold-fill); color: var(--gold); }
 .mcp .chip svg { width: 14px; height: 14px; }
 .mcp .link { color: var(--green); font-weight: 600; }
+.mcp .chosen { display: flex; justify-content: space-between; gap: 8px; width: 224px; font-size: 13px; }
+.mcp .chosen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcp .link:hover { text-decoration: underline; }
 .mcp .k { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--soft); white-space: nowrap; }
 .mcp .k svg { width: 15px; height: 15px; }
@@ -133,7 +135,7 @@
 .mcp .bar.waiting { background: repeating-linear-gradient(135deg, var(--gold-bar) 0 4px, transparent 4px 7px); box-shadow: inset 0 0 0 1.5px var(--gold-bar); }
 .mcp .bar.running { opacity: 0.6; }
 .mcp .bar:is(.error) { background: var(--bad); }
-.mcp .bar:is(.declined, .cancelled) { background: var(--soft); }
+.mcp .bar:is(.declined, .cancelled) { background: light-dark(#b3c4c1, #56696b); }
 
 /* Approval: the only card with a colored edge */
 .mcp .decide { padding: 14px; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 2px light-dark(#f0c96a, #8a6a28), 0 4px 10px light-dark(rgb(18 48 48 / 0.10), rgb(0 0 0 / 0.3)); }
@@ -155,6 +157,10 @@
 .mcp .chip.bad svg { color: inherit; }
 
 .mcp .fields dt { font: 400 12.5px/20px var(--mono); color: var(--soft); }
+.mcp .fields dt, .mcp .head h1 code, .mcp .decide header code { overflow-wrap: anywhere; }
+.mcp .decide .fields > div { max-width: 100%; }
+.mcp .decide .fields dt { flex: 0 1 auto; min-width: 60px; }
+.mcp .decide .fields dd { flex: 1 1 auto; min-width: 90px; }
 .mcp .fields dd { font: 600 13px/20px var(--mono); overflow-wrap: anywhere; }
 
 :is(.st-key-composer, .st-key-composer-open) { margin-bottom: -26px; filter: drop-shadow(0 2px 5px light-dark(rgb(18 48 48 / 0.08), transparent)); }
@@ -194,7 +200,7 @@
 .mcp aside .fields > div:first-child { border: 0; }
 .mcp aside table { font-size: 13px; }
 .mcp aside :is(th, td) { padding-right: 10px; }
-.mcp aside td.long { white-space: normal; }
+.mcp :is(aside, .out) td.long { min-width: 180px; max-width: 420px; white-space: normal; overflow-wrap: anywhere; }
 .mcp .seg { display: flex; margin: 16px 0 8px; padding: 3px; border-radius: 999px; background: var(--well); }
 .mcp .seg button { flex: 1; height: 26px; border-radius: 999px; text-align: center; font-weight: 600; font-size: 13.5px; color: var(--soft); }
 .mcp .seg button[aria-selected="true"] { background: light-dark(#ffffff, #3a4d51); color: var(--ink); box-shadow: var(--shadow); }
@@ -218,7 +224,7 @@
 .mcp .head h1 code { font-size: 17px; line-height: 22px; font-weight: 650; }
 .mcp .head p { color: var(--soft); }
 .mcp .out { padding: 12px 16px 8px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
-.mcp .out header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mcp .out header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 .mcp .out h2 { font-size: 16px; }
 .mcp .out .ok { display: flex; align-items: center; gap: 5px; margin: 0 auto 0 6px; font-size: 13.5px; color: var(--green); }
 .mcp .plain { padding: 2px 16px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); }
@@ -269,7 +275,7 @@
 .st-key-session { position: absolute; bottom: 24px; width: 224px; }
 .mcp .servers { max-height: calc(100vh - 300px); overflow-y: auto; }
 
-:is(.st-key-dialog-actions, .st-key-form-actions) * { font-weight: 600; }
+:is(.st-key-dialog-actions, [class*="st-key-form-actions"]) * { font-weight: 600; }
 
 /* On Tools there is no room beside the form, so the panel opens over a dimmed page. */
 :root:has(.st-key-list) .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }
@@ -309,12 +315,14 @@
 .mcp aside .ready dd { color: var(--green); }
 .mcp aside .needs_sign_in dd { color: var(--gold); }
 .mcp aside > pre.text.bad { margin-top: 12px; }
-.mcp aside .facts div { min-width: 0; }
+.mcp aside .facts div { flex: none; }
+.mcp aside .facts div.free { flex: 0 1 auto; min-width: 40px; }
 .mcp aside .facts dd { overflow: hidden; text-overflow: ellipsis; }
 .mcp .out .ok.wrong { color: var(--bad); }
 .mcp .out .ok.still { color: var(--soft); }
-.mcp .out .fields > div { display: grid; grid-template-columns: 180px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
-.mcp .out .fields > div:first-child { border: 0; }
+/* The bold rows of the import list and of a result */
+.mcp :is(.out, .imported) .fields > div { display: grid; grid-template-columns: 180px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.mcp :is(.out, .imported) .fields > div:first-child { border: 0; }
 .mcp .out .message { padding: 8px 12px; border-radius: var(--r-in); background: var(--well); }
 .mcp .list button.two { display: grid; grid-template-columns: 100%; gap: 0; height: auto; padding: 6px 8px; }
 .mcp .list button.two > span { width: 100%; display: flex; justify-content: space-between; gap: 8px; }
@@ -328,3 +336,18 @@
 /* Export and clear sit in the strip of the page switch, at its right end */
 :is(.st-key-chat-actions, .st-key-chat-actions-open) { position: fixed; z-index: 60; top: 12px; right: var(--side-pad); width: auto; }
 .st-key-chat-actions-open { right: calc(var(--panel) + 2 * var(--gap)); }
+
+/* Streamlit darkens its buttons almost to black under the pointer. Ours get lighter. */
+:is(.st-key-run-tool, .st-key-read, .st-key-preview, .st-key-dialog-ok, [class*="st-key-send-"]) button:hover:enabled { background: var(--green-solid); filter: brightness(1.12); }
+[class*="st-key-json"] textarea { font: 400 13px/20px var(--mono); }
+.mcp .end > * { margin-bottom: 16px; }
+
+/* No room for them beside the page switch: they go below the last turn */
+@media (max-width: 1300px) { .st-key-chat-actions-open { position: static; } }
+@media (max-width: 900px) { .st-key-chat-actions { position: static; } }
+
+/* A narrow list keeps the name of a tool, and shows only the icon of its mark */
+@media (max-width: 1200px) {
+  .mcp .list .k { font-size: 0; gap: 0; }
+  .mcp .out .ok { white-space: nowrap; }
+}

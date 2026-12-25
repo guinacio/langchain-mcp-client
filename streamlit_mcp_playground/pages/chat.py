@@ -37,8 +37,10 @@ def page() -> None:
 
 def _turn(number: int, turn: TurnView, servers: dict[str, ServerView], last: bool) -> None:
     space = workspace()
+    asking = frozenset(a.call_id for a in space.asks() if a.call_id)
     selected = state.open[1] if state.open and state.open[0] == "call" else None
-    view(h("div", {"class": "turn"}, render.question(turn), render.trace(turn, servers, selected)), f"turn-{number}")
+    steps = render.trace(turn, servers, selected, asking)
+    view(h("div", {"class": "turn"}, render.question(turn), steps), f"turn-{number}")
     if turn.texts:
         with st.container(key=f"say-{number}"):
             st.markdown(render.answer("\n\n".join(turn.texts)))
@@ -61,7 +63,7 @@ def _ending(turn: TurnView, last: bool) -> Node | None:
                 "span",
                 {},
                 h("b", {}, "This turn failed. "),
-                "Nothing ran a second time.\n",
+                "The app did not try again.\n",
                 render.clip(turn.error or "", 1000),
             ),
         )

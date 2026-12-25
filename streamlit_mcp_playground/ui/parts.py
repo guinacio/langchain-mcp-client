@@ -64,7 +64,8 @@ def panel() -> None:
         node = render.call_panel(call, space.server(call.server), state.tab) if call else None
     else:
         server = space.server(key)
-        node = render.server_panel(server) if server else None
+        asked = (a for a in space.asks() if a.kind == "url" and a.server == key and a.call_id is None)
+        node = render.server_panel(server, next(asked, None)) if server else None
     if node is None:
         state.open = None
         return

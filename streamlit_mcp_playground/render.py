@@ -70,7 +70,8 @@ def answer(text: str) -> str:
 def plain(text: str) -> str:
     """Text for a place where Streamlit reads Markdown, such as the label of a field."""
     text = " ".join(text.split())
-    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~$:&@/])", r"\\\1", text)
+    # A "_" inside a word has no meaning in Markdown. A screen reader would read the backslash.
+    return re.sub(r"([\\`*{}\[\]()<>#+\-.!|~$:&@/]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9]))", r"\\\1", text)
 
 
 def command(server: StdioServer) -> str:
@@ -341,8 +342,13 @@ def question(turn: TurnView) -> Node:
     return h("div", {"class": "ask"}, h("p", {}, clip(turn.question, 4000), added))
 
 
-def trace(turn: TurnView, servers: dict[str, ServerView], selected: str | None) -> Node | None:
-    """One row for each step, on one time axis. The bars of a tool have the color of its server."""
+def trace(
+    turn: TurnView, servers: dict[str, ServerView], selected: str | None, asking: frozenset[str] = frozenset()
+) -> Node | None:
+    """One row for each step, on one time axis. The bars of a tool have the color of its server.
+
+    `asking` has the calls whose server waits for an answer of the person.
+    """
     if not any(isinstance(s, ToolCall) for s in turn.steps):
         return None
     ends = [s.offset_ms + (s.duration_ms or 0) for s in turn.steps]
@@ -373,9 +379,9 @@ def trace(turn: TurnView, servers: dict[str, ServerView], selected: str | None) 
             continue
         view = servers.get(step.server)
         mark = tool_mark(step.kind, label=False) if step.kind != "read" else None
-        time = (
-            seconds(step.duration_ms) if step.status not in {"waiting", "running", "declined"} else STATUS[step.status]
-        )
+        time = seconds(step.duration_ms)
+        if step.status in {"waiting", "running", "declined"}:
+            time = STATUS["waiting" if step.id in asking else step.status]
         said = step.progress if step.status == "running" else summary(step) if step.status != "declined" else ""
         rows.append(
             button(
@@ -482,7 +488,12 @@ def asks_form(ask: Ask, view: ServerView | None) -> Node:
 
 def facts(values: dict[str, str], status: str) -> Node:
     cells = tuple(
-        h("div", {"class": status if key == "Status" else None}, h("dt", {}, key), h("dd", {"title": text}, text))
+        h(
+            "div",
+            {"class": status if key == "Status" else "free" if key == "Server" else None},
+            h("dt", {}, key),
+            h("dd", {"title": text}, text),
+        )
         for key, text in values.items()
     )
     return h("dl", {"class": "facts"}, cells)
@@ -551,7 +562,7 @@ def call_panel(call: ToolCall, view: ServerView | None, tab: str) -> Node:
     )
 
 
-def server_panel(view: ServerView) -> Node:
+def server_panel(view: ServerView, sign_in: Ask | None = None) -> Node:
     server = view.server
     name = server.name
     if isinstance(server, HttpServer):
@@ -590,6 +601,8 @@ def server_panel(view: ServerView) -> Node:
             view.status,
         ),
         h("pre", {"class": "text bad"}, clip(view.error, 2000)) if view.error else None,
+        h("a", {"class": "btn primary", "href": sign_in.url}, "Open sign-in page") if sign_in else None,
+        button("btn primary", ["edit", name], "Sign in") if view.status == "needs_sign_in" and not sign_in else None,
         h("h3", {}, "Settings"),
         fields(about),
         h("h3", {}, "Offers"),
@@ -655,9 +668,9 @@ def tool_head(tool: ToolInfo, view: ServerView) -> Node:
     )
 
 
-def outcome(call: ToolCall) -> Node:
+def outcome(call: ToolCall, asking: bool = False) -> Node:
     """The result card on the Tools page."""
-    time = seconds(call.duration_ms)
+    time = seconds(call.duration_ms) if call.status != "declined" else ""
     if call.status == "done":
         if call.schema_ok:
             note = h("span", {"class": "ok"}, icon("check"), f"{time}, matches the output schema")
@@ -667,7 +680,8 @@ def outcome(call: ToolCall) -> Node:
             note = h("span", {"class": "ok"}, icon("check"), time)
         title = summary(call)
     else:
-        title, note = STATUS[call.status], h("span", {"class": "ok still"}, call.progress or time)
+        title = "Waiting for your answer" if asking else STATUS[call.status]
+        note = h("span", {"class": "ok still"}, call.progress or time)
     use = button("btn soft", ["use", call.id], icon("use"), "Use in chat") if call.status == "done" else None
     stop = button("btn", ["cancel", call.id], "Stop") if call.status == "running" else None
     details = button("btn", ["call", call.id], icon("panel"), "Details")
