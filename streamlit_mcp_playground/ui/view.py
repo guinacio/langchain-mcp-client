@@ -71,5 +71,21 @@ def view(node: Node, key: str, on_act: Callable[[Any], None]) -> None:
     component(
         data={"tree": node.data(), "theme": st.context.theme.type},
         key=name,
-        on_act_change=lambda: on_act(st.session_state[name].act),
+        on_act_change=lambda: on_act(_clicked(name)),
     )
+
+
+def _clicked(name: str) -> Any:
+    """What was clicked in this part of the page.
+
+    A click can stop a run halfway. Streamlit can then have the click, but not the (empty) state of the component, and
+    it needs both. An empty state in its place gives the click back.
+    """
+    state = st.session_state
+    try:
+        return state[name].act
+    except KeyError:
+        state[name] = {}
+        found = getattr(state[name], "act", None)
+        del state[name]
+        return found

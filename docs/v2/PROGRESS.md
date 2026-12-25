@@ -15,10 +15,6 @@ Branch `v2`. The specification is [`plan.md`](plan.md), the design is [`design/4
 
 - Four reviews by separate agents (security, correctness, reruns and sessions, design), and the fixes. See below.
 
-## In progress
-
-- Other agents check the fixes.
-
 ## Left
 
 - The owner looks at it. Then it can replace `main`.
@@ -62,6 +58,7 @@ What the plan did not say, or what changed.
 | A shared copy has one example server for each visitor. | Each one is a process. |
 | The page does not draw again by itself while a dialog is open. | It took the focus and the text from the field. |
 | **Edit as form** stays in JSON when a value does not fit the form. | It dropped what the person had written. |
+| `ui/view.py` puts back an empty state when Streamlit has a click but lost the element. | A click in the middle of a run ended in an error page. This uses public functions, but it depends on how Streamlit keeps its state. A browser test covers it. |
 
 ## Reviews
 
@@ -76,7 +73,7 @@ Each review had its own agent, which ran the app or the code and gave steps for 
 
 The regression tests are in `tests/test_review.py`, `tests/test_pages.py` and `tests/test_browser.py`. Changes of color, spacing and wording have no test of their own.
 
-Then other agents tried each fix again. They found places where a fix held only in part, and one new fault: a broken tool call without an ID stopped the chat for good. These are fixed too, with tests.
+Then other agents tried each fix again. They found places where a fix held only in part, and one new fault: a broken tool call without an ID stopped the chat for good. In the page, a second click on a card could end in an error, and Export covered the tabs at some widths. These are fixed too, with tests.
 
 ## Known limits
 

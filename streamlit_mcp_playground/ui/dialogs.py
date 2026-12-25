@@ -10,7 +10,7 @@ from .. import models, render, server_list
 from ..oauth import callback_address
 from ..security import Refused, fingerprint, split_args
 from ..types import HttpServer, ModelChoice, StdioServer
-from .session import choose, close_dialog, state, view, workspace
+from .session import choose, close_dialog, new, state, view, workspace
 from .view import Node, button, h, icon
 
 AUTH = {"none": "Nothing", "bearer": "Bearer token", "header": "Custom header", "oauth": "OAuth"}
@@ -74,24 +74,24 @@ def _add(server, secret: str | None = None) -> str | None:
 
 def _stdio() -> None:
     name, command = st.columns(2)
-    name.text_input("Name", placeholder="notes", key="new-name")
-    command.text_input("Command", placeholder="uvx", key="new-command")
-    st.text_input("Arguments", placeholder="notes-server --folder ./notes", key="new-args")
+    name.text_input("Name", placeholder="notes", key=new("name"))
+    command.text_input("Command", placeholder="uvx", key=new("command"))
+    st.text_input("Arguments", placeholder="notes-server --folder ./notes", key=new("args"))
     env, cwd = st.columns(2)
     env.text_input(
         "Environment variables to pass",
         placeholder="NOTES_TOKEN",
         help="Names only, with spaces between them. The values come from where the app runs.",
-        key="new-env",
+        key=new("env"),
     )
-    cwd.text_input("Folder", placeholder="Where the app runs", key="new-cwd")
+    cwd.text_input("Folder", placeholder="Where the app runs", key=new("cwd"))
     problem = None
     server = None
     try:
-        names = tuple(state["new-env"].replace(",", " ").split())
-        folder = state["new-cwd"].strip() or None
+        names = tuple(state[new("env")].replace(",", " ").split())
+        folder = state[new("cwd")].strip() or None
         server = StdioServer(
-            state["new-name"], state["new-command"].strip(), split_args(state["new-args"]), names, folder
+            state[new("name")], state[new("command")].strip(), split_args(state[new("args")]), names, folder
         )
     except Refused as error:
         problem = str(error)
@@ -148,31 +148,33 @@ def _http() -> None:
     if now and now.status == "needs_sign_in":
         view(h("p", {"class": "quiet"}, "This server asks for a sign-in. Choose the way below."), "sign-in-about")
     name, auth = st.columns(2)
-    name.text_input("Name", placeholder="docs", key="new-name")
+    name.text_input("Name", placeholder="docs", key=new("name"))
     kinds = [k for k in AUTH if k != "oauth" or not space.rules.shared]
-    kind = auth.selectbox("Sign in with", kinds, format_func=AUTH.get, key="new-auth")
-    st.text_input("Address", placeholder="https://example.com/mcp", key="new-url")
+    kind = auth.selectbox("Sign in with", kinds, format_func=AUTH.get, key=new("auth"))
+    st.text_input("Address", placeholder="https://example.com/mcp", key=new("url"))
     header = client = secret = None
     if kind == "bearer":
-        secret = st.text_input("Token", type="password", key="new-secret", help="Kept in memory for this session only.")
+        secret = st.text_input(
+            "Token", type="password", key=new("secret"), help="Kept in memory for this session only."
+        )
     elif kind == "header":
         left, right = st.columns(2)
-        header = left.text_input("Header", placeholder="X-Api-Key", key="new-header")
+        header = left.text_input("Header", placeholder="X-Api-Key", key=new("header"))
         secret = right.text_input(
-            "Value", type="password", key="new-secret", help="Kept in memory for this session only."
+            "Value", type="password", key=new("secret"), help="Kept in memory for this session only."
         )
     elif kind == "oauth":
         client = st.text_input(
             "Client ID",
             placeholder="Only if the server needs one",
             help=f"Most servers do not need this. If yours does, register the address {callback_address()} there.",
-            key="new-client",
+            key=new("client"),
         )
     problem = None
     if _buttons("Connect"):
         server = HttpServer(
-            state["new-name"],
-            state["new-url"].strip(),
+            state[new("name")],
+            state[new("url")].strip(),
             kind,
             (header or "").strip() or None,
             (client or "").strip() or None,
@@ -190,7 +192,7 @@ def _import() -> None:
         ),
         "import-about",
     )
-    file = st.file_uploader("File", type="json", key="new-file", label_visibility="collapsed", max_upload_size=1)
+    file = st.file_uploader("File", type="json", key=new("file"), label_visibility="collapsed", max_upload_size=1)
     notes: list[str] = []
     servers = []
     problem = None

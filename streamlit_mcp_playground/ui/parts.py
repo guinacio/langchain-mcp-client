@@ -61,7 +61,8 @@ def panel() -> None:
     space = workspace()
     if kind == "call":
         call = space.call(key)
-        node = render.call_panel(call, space.server(call.server), state.tab) if call else None
+        asking = any(a.call_id == key for a in space.asks())
+        node = render.call_panel(call, space.server(call.server), state.tab, asking) if call else None
     else:
         server = space.server(key)
         asked = (a for a in space.asks() if a.kind == "url" and a.server == key and a.call_id is None)

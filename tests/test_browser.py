@@ -309,7 +309,7 @@ def test_the_panel_closes_with_escape_and_with_a_click_beside_it(page: Page) -> 
     expect(page.locator(".head h1")).to_have_text("search_books")
 
 
-@pytest.mark.parametrize("width", [800, 1024, 1280])
+@pytest.mark.parametrize("width", [800, 901, 1041, 1201, 1299, 1310])
 def test_nothing_covers_the_page_switch(page: Page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 800})
     start_example(page)
@@ -319,9 +319,66 @@ def test_nothing_covers_the_page_switch(page: Page, width: int) -> None:
     for _ in range(2):  # with the panel and without
         tabs = page.locator(".top > div").bounding_box()
         export = page.get_by_role("button", name="Export").bounding_box()
+        if (panel := page.locator(".st-key-panel")).count() and width > 1200:  # below, the panel covers all
+            assert export["x"] + export["width"] <= panel.bounding_box()["x"]
         assert export["x"] >= tabs["x"] + tabs["width"] or export["y"] >= tabs["y"] + tabs["height"]
         page.keyboard.press("Escape")
         expect(page.locator(".st-key-panel")).to_have_count(0)
+
+
+def test_the_sidebar_works_beside_the_panel(page: Page) -> None:
+    start_example(page)
+    go(page, "Tools")
+    page.locator(".servers .server").click()
+    expect(page.locator(".st-key-panel")).to_be_visible()
+    page.get_by_role("combobox", name="Before a tool runs").first.click()
+    page.get_by_role("option", name="Always ask").click()
+    expect(page.locator(".st-key-panel")).to_be_visible()
+    page.locator(".side button", has_text="Add").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+
+
+def test_the_model_dialog_stays_closed_and_the_page_goes_on(page: Page) -> None:
+    start_example(page)
+    for _ in range(4):
+        ask(page, "Renew loan 881.")
+        page.get_by_role("combobox", name="Model").first.click()
+        page.get_by_role("option", name="Ollama").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_be_visible()
+        page.wait_for_timeout(2500)
+        dialog.get_by_role("button", name="Cancel").click()
+        page.get_by_role("button", name="Allow once").click()
+        form = page.locator("[class*=st-key-asked-]")  # the server asks for the number of weeks
+        form.get_by_role("button", name="Decline").click()
+        expect(page.locator(".stop")).to_have_count(0)
+        expect(dialog).to_have_count(0)
+
+
+def test_two_answers_at_once_do_not_break_the_page(page: Page) -> None:
+    """The second click arrives in the middle of the run of the first. Streamlit had lost the element by then."""
+    start_example(page)
+    for _ in range(5):
+        ask(page, "Renew loan 881.")
+        card = page.locator(".decide")
+        card.get_by_role("button", name="Allow once").wait_for()
+        page.evaluate(
+            """() => { const [yes, no] = document.querySelectorAll(".decide footer button");
+            yes.click(); setTimeout(() => no.click(), 60); setTimeout(() => yes.click(), 120); }"""
+        )
+        form = page.locator("[class*=st-key-asked-]")
+        form.get_by_role("button", name="Decline").click()
+        expect(page.locator(".stop")).to_have_count(0)
+
+
+def test_a_new_dialog_is_empty(page: Page) -> None:
+    for _ in range(3):
+        page.locator(".side button", has_text="Add").click()
+        name = page.get_by_role("dialog").get_by_label("Name")
+        expect(name).to_have_value("")
+        name.press_sequentially("half", delay=30)
+        page.get_by_role("dialog").get_by_role("button", name="Close").click()
+        expect(page.get_by_role("dialog")).to_have_count(0)
 
 
 def test_a_provider_can_be_chosen_after_its_model(page: Page) -> None:
@@ -346,7 +403,9 @@ def test_a_dialog_keeps_the_text_while_a_tool_runs(page: Page) -> None:
     go(page, "Tools")
     page.locator(".list button", has_text="yearly_report").click()
     expect(page.locator(".head h1")).to_have_text("yearly_report")
+    page.locator(".st-key-form input").first.fill("2025")
     page.get_by_role("button", name="Run tool").click()
+    expect(page.locator(".out h2")).to_have_text("Running")
     page.locator(".side button", has_text="Add").click()
     name = page.get_by_role("dialog").get_by_label("Name")
     name.click()

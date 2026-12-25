@@ -31,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "attached": None,
     "goto": None,
     "adding": None,  # "stdio", "http" or "import" while the dialog is open
+    "opened": 0,  # goes up when a dialog opens or closes, and is part of the keys of its fields
     "editing": None,  # the name of the server that the dialog changes
     "setup": None,  # the provider whose dialog is open
     "choice": ModelChoice(),
@@ -263,22 +264,32 @@ def open_dialog(way: str, server: Server | None = None) -> None:
     """Open the add server dialog, empty or with the values of a server."""
     for key in [k for k in state if str(k).startswith("new-")]:
         del state[key]
+    state.opened += 1
     state.adding, state.editing, state.reviewed = way, server.name if server else None, None
     if server is None:
         return
     from ..security import join_args
 
-    state["new-name"] = server.name
+    state[new("name")] = server.name
     if isinstance(server, HttpServer):
-        state["new-url"] = server.url
-        state["new-auth"] = server.auth
-        state["new-header"], state["new-client"] = server.header_name or "", server.client_id or ""
+        state[new("url")] = server.url
+        state[new("auth")] = server.auth
+        state[new("header")], state[new("client")] = server.header_name or "", server.client_id or ""
     else:
-        state["new-command"], state["new-args"] = server.command, join_args(server.args)
-        state["new-env"], state["new-cwd"] = " ".join(server.env_names), server.cwd or ""
+        state[new("command")], state[new("args")] = server.command, join_args(server.args)
+        state[new("env")], state[new("cwd")] = " ".join(server.env_names), server.cwd or ""
+
+
+def new(field: str) -> str:
+    """The key of a field in the add server dialog. Each opening has its own keys.
+
+    The browser can send the text of a field after the dialog closed. That must not appear in the next one.
+    """
+    return f"new-{state.opened}-{field}"
 
 
 def close_dialog() -> None:
+    state.opened += 1
     state.adding = state.editing = state.setup = None
 
 

@@ -101,7 +101,9 @@ function closePanel(event) {
   } else {
     // Only where the page behind the panel is dimmed. There a click must not reach what is under it.
     const dimmed = innerWidth <= 1200 || document.querySelector(".st-key-list");
-    if (!dimmed || panel.contains(event.target)) return;
+    const free = ".st-key-panel, .st-key-v-servers, .st-key-save-list, .st-key-session"; // the sidebar is not dimmed
+    const inPage = document.getElementById("root")?.contains(event.target); // an open list of choices is outside
+    if (!dimmed || !inPage || event.target.closest(free)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.type !== "click") return;

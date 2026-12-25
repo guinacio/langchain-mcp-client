@@ -511,7 +511,8 @@ def why(call: ToolCall, kind_label: str) -> str:
     return "Read only, so it ran without asking" if call.kind == "read" else "It ran without asking"
 
 
-def call_panel(call: ToolCall, view: ServerView | None, tab: str) -> Node:
+def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool = False) -> Node:
+    status = "waiting" if asking else call.status
     label = KIND[call.kind][0]
 
     def tab_button(name: str, title: str) -> Node:
@@ -537,12 +538,12 @@ def call_panel(call: ToolCall, view: ServerView | None, tab: str) -> Node:
         ),
         facts(
             {
-                "Status": STATUS[call.status],
+                "Status": STATUS[status],
                 "Time": seconds(call.duration_ms) or "-",
                 "Server": call.server or "-",
                 "Kind": label,
             },
-            call.status,
+            status,
         ),
         h("h3", {}, "Arguments"),
         whole(call.arguments),

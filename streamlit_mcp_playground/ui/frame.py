@@ -46,7 +46,7 @@ def _model() -> None:
     labels = {name: provider.label for name, provider in models.PROVIDERS.items()}
 
     def changed() -> None:
-        wanted = state.provider
+        wanted = state[key]
         if wanted not in labels:
             return
         if wanted == "demo" or wanted in state.choices:
@@ -54,10 +54,12 @@ def _model() -> None:
         else:
             open_setup(wanted)
 
+    # A new key after each dialog. With the old one, a late message of the browser could open the dialog again.
+    key = f"provider-{state.opened}"
     # The box always shows the model in use, also after the dialog was closed without a choice.
     if not state.setup:
-        state.provider = state.choice.provider
-    st.selectbox("Model", list(labels), format_func=labels.get, key="provider", on_change=changed)
+        state[key] = state.choice.provider
+    st.selectbox("Model", list(labels), format_func=labels.get, key=key, on_change=changed)
     if state.choice.provider != "demo":
         name = h("span", {"title": state.choice.model}, state.choice.model)
         view(h("div", {"class": "chosen"}, name, button("link", ["setup"], "Change")), "model-settings")
