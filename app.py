@@ -6,7 +6,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from streamlit import config
 
 from streamlit_mcp_playground.app import main
+from streamlit_mcp_playground.web import SameOrigin
 
 # Streamlit checks the host name for WebSockets only. This also refuses other names for normal requests.
 hosts = [host.strip("[]") for host in config.get_option("server.allowedHosts") or ["*"]]
-app = st.App(main, middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=hosts)])
+checks = [Middleware(TrustedHostMiddleware, allowed_hosts=hosts), Middleware(SameOrigin)]
+app = st.App(main, middleware=checks)

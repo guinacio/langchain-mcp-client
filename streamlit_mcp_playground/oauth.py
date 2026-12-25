@@ -28,7 +28,7 @@ def callback_address() -> str:
 
 def check_sign_in_url(url: str) -> str:
     """The person will open this address. It comes from a server, so it can be anything."""
-    check_url(url)
+    url = check_url(url)
     parts = urlsplit(url)
     if parts.scheme != "https" and not is_loopback_name(parts.hostname):
         raise Refused("The sign-in page does not use https, so it is not shown.")
@@ -46,7 +46,7 @@ class SignIn(OAuth):
                 server.url,
                 client_name="MCP Playground",
                 token_storage=MemoryStore(),
-                httpx_client_factory=client_factory(rules),
+                httpx_client_factory=client_factory(rules, home=server.url),
                 client_id=server.client_id or None,
                 callback_port=CALLBACK_PORT if server.client_id else None,
                 callback_timeout=600,

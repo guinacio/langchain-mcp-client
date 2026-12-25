@@ -246,7 +246,7 @@ def test_export_has_no_secret(space, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env-0123456789")
     connect(space)
     choice = ModelChoice("openai", "x", key="sk-typed-0123456789")
-    space._keys.add(choice.key)
+    space._hidden.add(choice.key)
     say(space, "is it sk-env-0123456789 or sk-typed-0123456789?", AIMessage("no"))
     turn(space)
     text = space.export()
@@ -258,6 +258,6 @@ def test_export_has_no_secret(space, monkeypatch):
 
 
 def test_provider_errors_do_not_show_the_key(space):
-    space._keys.add("sk-typed-0123456789")
+    space._hidden.add("sk-typed-0123456789")
     say(space, "go", ValueError("bad key sk-typed-0123456789"))
     assert turn(space).error == "ValueError: bad key (hidden)"

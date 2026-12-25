@@ -8,6 +8,8 @@ from typing import Any
 from .security import Refused
 from .types import HttpServer, Server, StdioServer
 
+MOST = 30
+
 
 def dump(servers: list[Server]) -> str:
     entries: dict[str, Any] = {}
@@ -37,7 +39,9 @@ def load(text: str) -> tuple[list[Server], list[str]]:
         raise Refused('This file has no "mcpServers" list.') from error
     servers: list[Server] = []
     notes: list[str] = []
-    for name, entry in list(entries.items())[:50]:
+    if len(entries) > MOST:
+        notes.append(f"Only the first {MOST} servers were read.")
+    for name, entry in list(entries.items())[:MOST]:
         try:
             server, note = _one(str(name)[:60], entry)
         except (Refused, KeyError, TypeError, ValueError, AttributeError) as error:
@@ -61,7 +65,10 @@ def _one(name: str, entry: dict[str, Any]) -> tuple[Server, str]:
         env = entry.get("env") or {}
         if any(value != f"${{{key}}}" for key, value in env.items()):
             note = "values of variables were not imported. Set them where the app runs."
-        args = tuple(_text(arg) for arg in entry.get("args") or ())
+        given = entry.get("args") or []
+        if not isinstance(given, list):
+            raise Refused('"args" must be a list.')
+        args = tuple(_text(arg) for arg in given)
         cwd = _text(entry["cwd"]) if entry.get("cwd") else None
         return StdioServer(name, _text(entry["command"]), args, tuple(map(str, env)), cwd), note
     if entry.get("type") == "sse" or entry.get("transport") == "sse":

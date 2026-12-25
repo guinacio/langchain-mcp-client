@@ -11,7 +11,7 @@ import re
 import unicodedata
 from typing import Any
 
-from .security import kind_of
+from .security import command_line, kind_of
 from .types import (
     Ask,
     Attachment,
@@ -22,6 +22,7 @@ from .types import (
     PromptInfo,
     ResourceInfo,
     ServerView,
+    StdioServer,
     ToolCall,
     ToolInfo,
     ToolKind,
@@ -62,7 +63,8 @@ IMAGES = {"image/png": b"\x89PNG", "image/jpeg": b"\xff\xd8\xff", "image/gif": b
 
 def answer(text: str) -> str:
     """The answer of a model, for `st.markdown`. An image becomes a link, because loading it could leak data."""
-    return re.sub(r"!(?=\[)", r"\\!", text)
+    # A "!" that already has an uneven number of backslashes before it is only a character.
+    return re.sub(r"(?<!\\)((?:\\\\)*)!(?=\[)", r"\1\\!", text)
 
 
 def plain(text: str) -> str:
@@ -71,12 +73,30 @@ def plain(text: str) -> str:
     return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~$:&@/])", r"\\\1", text)
 
 
-def visible(text: str) -> str:
-    """Show characters that have no shape, or that turn the text around. They can hide what a person allows."""
-    return "".join(
-        f"\\u{ord(c):04x}" if unicodedata.category(c) in {"Cf", "Cc", "Co", "Zl", "Zp"} and c not in "\n\t" else c
-        for c in text
-    )
+def command(server: StdioServer) -> str:
+    """The whole command on one line, with every hidden character shown."""
+    return visible(command_line(server), lines=False)
+
+
+# Characters without a shape that Unicode does not count as control or format characters.
+_BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0}
+
+
+def visible(text: str, lines: bool = True) -> str:
+    """Show characters that have no shape, or that turn the text around. They can hide what a person allows.
+
+    `lines=False` is for text that must fit on one line: it also shows line breaks and tabs.
+    """
+
+    def one(c: str) -> str:
+        if c == " " or (lines and c in "\n\t"):
+            return c
+        kind, number = unicodedata.category(c), ord(c)
+        hidden = kind[0] == "C" or kind[0] == "Z" or number in _BLANK
+        hidden = hidden or 0xFE00 <= number <= 0xFE0F or 0x180B <= number <= 0x180F or number >= 0xE0000
+        return {"\n": "\\n", "\t": "\\t", "\r": "\\r"}.get(c, f"\\u{number:04x}") if hidden else c
+
+    return "".join(map(one, text))
 
 
 def clip(text: str, limit: int = MAX_TEXT) -> str:
@@ -545,7 +565,7 @@ def server_panel(view: ServerView) -> Node:
         if server.client_id:
             about["Client ID"] = server.client_id
     else:
-        about = {"Command": " ".join([server.command, *server.args])}
+        about = {"Command": command(server)}
         if server.env_names:
             about["Variables"] = ", ".join(server.env_names)
         if server.cwd:

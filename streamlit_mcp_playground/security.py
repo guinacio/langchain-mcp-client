@@ -88,7 +88,13 @@ def join_args(args: Iterable[str], windows: bool = sys.platform == "win32") -> s
     """The reverse of `split_args`."""
     if not windows:
         return shlex.join(args)
-    return " ".join(f'"{arg}"' if not arg or re.search(r"[\s']", arg) else arg for arg in args)
+
+    def one(arg: str) -> str:
+        if arg and not re.search(r"[\s'\"]", arg):
+            return arg
+        return "'\"'".join(f'"{part}"' for part in arg.split('"'))  # a double quote stands in single quotes
+
+    return " ".join(map(one, args))
 
 
 def command_line(server: StdioServer) -> str:
@@ -129,12 +135,20 @@ def environment(server: StdioServer, env: Mapping[str, str] = os.environ) -> dic
 # URLs ---------------------------------------------------------------------------------------------------------
 
 # Addresses where cloud providers answer with credentials. Most are link-local, these are not.
-_METADATA = {ipaddress.ip_address(a) for a in ("100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254")}
-_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_METADATA = {
+    ipaddress.ip_address(a)
+    for a in ("100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254", "fd20:ce::254")
+}
+# IPv6 ranges that carry an IPv4 address in the last 32 bits.
+_CARRIERS = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "64:ff9b:1::/48", "::/96", "::ffff:0:0:0/96")]
+MAX_BODY = 64 * 1024 * 1024  # of one answer that is not a stream of events
 
 
 def check_url(url: str) -> str:
-    """The parts of the rule that need no lookup."""
+    """The parts of the rule that need no lookup. Returns the address with a plain ASCII name.
+
+    A name with other letters can look like a well-known one, so a person must see its real form (xn--...).
+    """
     url = url.strip()
     try:
         parts = urlsplit(url)
@@ -147,6 +161,15 @@ def check_url(url: str) -> str:
         raise Refused("This is not a valid address.")
     if parts.username is not None or parts.password is not None:
         raise Refused("Do not put a user name or password in the address.")
+    if "%" in host and ":" not in host:
+        raise Refused("This is not a valid address.")
+    if not host.isascii():
+        try:
+            real = httpx2.URL(f"http://{host}").raw_host.decode()
+        except (httpx2.InvalidURL, UnicodeError) as error:
+            raise Refused("This is not a valid address.") from error
+        port = f":{parts.port}" if parts.port else ""
+        url = parts._replace(netloc=f"{real}{port}").geturl()
     return url
 
 
@@ -159,20 +182,23 @@ def _inner(ip: IPAddress) -> IPAddress:
             return ip.sixtofour
         if ip.teredo:
             return ip.teredo[1]
-        if ip in _NAT64:
+        if any(ip in network for network in _CARRIERS) and int(ip) > 1:  # not :: and ::1
             return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     return ip
 
 
-def check_address(address: str, scheme: str, rules: Rules) -> None:
+def check_address(address: str, scheme: str, rules: Rules, from_internet: bool = False) -> None:
+    """`from_internet` means that a server on the internet named this address, for example for OAuth."""
     ip = _inner(ipaddress.ip_address(address))
     if ip.is_loopback:
+        if from_internet:
+            raise Refused("A server on the internet pointed to an address on this computer. That is not allowed.")
         if rules.shared:
             raise Refused("This address points to the computer that runs the app. A shared copy does not allow that.")
         return
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip in _METADATA:
         raise Refused("This address is never allowed. It is link-local, or a cloud provider uses it for credentials.")
-    if not ip.is_global or ip.is_reserved:
+    if not ip.is_global or ip.is_reserved or getattr(ip, "is_site_local", False):
         if not rules.allow_private:
             raise Refused(
                 "This address is on a private network. "
@@ -199,8 +225,9 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
     Proxy settings from the environment are not used, because a proxy would look the name up again.
     """
 
-    def __init__(self, rules: Rules, on_status: Callable[[int], None] | None = None) -> None:
+    def __init__(self, rules: Rules, on_status: Callable[[int], None] | None = None, home: str = "") -> None:
         self._rules, self._on_status = rules, on_status
+        self._home = httpx2.URL(home) if home else None  # the address that the person entered
         # One pool for each origin. A shared pool could reuse a TLS connection that was checked for another name.
         self._pools: dict[tuple[str, str, int], httpx2.AsyncHTTPTransport] = {}
 
@@ -209,8 +236,9 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
         check_url(str(url))
         port = url.port or (443 if url.scheme == "https" else 80)
         addresses = await resolve(url.host, port)
+        from_internet = await self._from_internet(url)
         for address in addresses:
-            check_address(address, url.scheme, self._rules)
+            check_address(address, url.scheme, self._rules, from_internet)
         key = (url.scheme, url.host, port)
         pool = self._pools.setdefault(key, httpx2.AsyncHTTPTransport())
         failed: httpx2.ConnectError | httpx2.ConnectTimeout | None = None
@@ -229,20 +257,46 @@ class GuardedTransport(httpx2.AsyncBaseTransport):
                 continue
             if self._on_status:
                 self._on_status(response.status_code)
+            if not response.headers.get("content-type", "").startswith("text/event-stream"):
+                response.stream = _Limited(response.stream)
             return response
         raise failed or httpx2.ConnectError("The name has no address.")
+
+    async def _from_internet(self, url: httpx2.URL) -> bool:
+        if self._home is None or url.host == self._home.host:
+            return False
+        port = self._home.port or (443 if self._home.scheme == "https" else 80)
+        return not any(_inner(ipaddress.ip_address(a)).is_loopback for a in await resolve(self._home.host, port))
 
     async def aclose(self) -> None:
         for pool in self._pools.values():
             await pool.aclose()
 
 
-def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None):
+class _Limited(httpx2.AsyncByteStream):
+    """Stops an answer that does not end. The app keeps answers in memory."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    async def __aiter__(self):
+        size = 0
+        async for part in self._stream:
+            size += len(part)
+            if size > MAX_BODY:
+                raise Refused(f"The answer is larger than {MAX_BODY // 1024 // 1024} MB.")
+            yield part
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+def client_factory(rules: Rules, on_status: Callable[[int], None] | None = None, home: str = ""):
     """What FastMCP calls to make its HTTP client, for the server and for OAuth."""
 
     def factory(headers=None, timeout=None, auth=None, **_: Any) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(
-            transport=GuardedTransport(rules, on_status),
+            transport=GuardedTransport(rules, on_status, home),
             headers=headers,
             auth=auth,
             timeout=timeout or httpx2.Timeout(30.0, read=None),

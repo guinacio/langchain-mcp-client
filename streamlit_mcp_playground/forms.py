@@ -37,7 +37,14 @@ def fields(schema: dict[str, Any]) -> list[Field]:
     if not isinstance(properties, dict):
         return []
     required = root.get("required") if isinstance(root.get("required"), list) else []
-    return [_field(str(name), raw, name in required, schema) for name, raw in properties.items()]
+    return [_safe_field(str(name), raw, name in required, schema) for name, raw in properties.items()]
+
+
+def _safe_field(name: str, raw: Any, required: bool, root: dict[str, Any]) -> Field:
+    try:
+        return _field(name, raw, required, root)
+    except (TypeError, ValueError, AttributeError, OverflowError, RecursionError):  # the schema itself is broken
+        return Field(name, "json", required)
 
 
 def needs_json(schema: dict[str, Any]) -> bool:
@@ -148,6 +155,8 @@ def _limits(node: dict[str, Any], kind: str) -> tuple[Any, Any]:
             low = int(above) + 1
         if high is None and below is not None and float(below).is_integer():
             high = int(below) - 1
+    if low is not None and high is not None and low > high:
+        return None, None  # nothing fits. The schema check says so.
     return low, high
 
 
@@ -157,7 +166,8 @@ def arguments(found: list[Field], values: dict[str, Any]) -> tuple[dict[str, Any
     problems: list[str] = []
     for field in found:
         value = values.get(field.name, MISSING)
-        if value is MISSING or value is None or value in ("", []):
+        empty = value is MISSING or value is None or (value == "" and field.kind in {"text", "json"})
+        if empty or (value == [] and not field.required):
             if field.required:
                 problems.append(f"{field.name} is required.")
             continue

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -50,7 +51,9 @@ def ollama_url(choice: ModelChoice, rules: Rules, env: Mapping[str, str] = os.en
     """On a shared copy only the operator chooses the address, because the app itself connects to it."""
     default = env.get("OLLAMA_HOST") or PROVIDERS["ollama"].url
     url = default if rules.shared or not choice.base_url else choice.base_url
-    return check_url(url if "://" in url else f"http://{url}").rstrip("/")
+    if "://" not in url:  # as the Ollama client reads it
+        url = f"http://{url}" if re.search(r":\d+/?$", url) else f"http://{url.rstrip('/')}:11434"
+    return check_url(url).rstrip("/")
 
 
 def build(choice: ModelChoice, rules: Rules, env: Mapping[str, str] = os.environ) -> BaseChatModel:
@@ -63,7 +66,9 @@ def build(choice: ModelChoice, rules: Rules, env: Mapping[str, str] = os.environ
     if choice.provider == "ollama":
         from langchain_ollama import ChatOllama
 
-        return ChatOllama(model=choice.model, base_url=ollama_url(choice, rules, env))
+        # Without this header the library sends OLLAMA_API_KEY of the environment to any address.
+        nothing = {"headers": {"authorization": "none"}}
+        return ChatOllama(model=choice.model, base_url=ollama_url(choice, rules, env), client_kwargs=nothing)
     key = key_for(choice, rules, env)
     if choice.provider == "openai":
         from langchain_openai import ChatOpenAI

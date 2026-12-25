@@ -8,7 +8,7 @@ import streamlit as st
 
 from .. import models, render, server_list
 from ..oauth import callback_address
-from ..security import Refused, command_line, fingerprint, split_args
+from ..security import Refused, fingerprint, split_args
 from ..types import HttpServer, ModelChoice, StdioServer
 from .session import choose, close_dialog, state, view, workspace
 from .view import Node, button, h, icon
@@ -117,12 +117,14 @@ def _review(server: StdioServer) -> Node:
         if server.env_names
         else ("basics",)
     )
-    where = (" It starts in the folder ", h("code", {}, render.visible(server.cwd)), ".") if server.cwd else ()
+    where = (
+        (" It starts in the folder ", h("code", {}, render.visible(server.cwd, lines=False)), ".") if server.cwd else ()
+    )
     return h(
         "div",
         {"class": "review"},
         h("b", {}, icon("shield"), "Check this command before you allow it"),
-        h("code", {"class": "line"}, render.visible(command_line(server))),
+        h("code", {"class": "line"}, render.command(server)),
         h(
             "p",
             {},
@@ -196,7 +198,7 @@ def _import() -> None:
             problem = str(error)
     if servers:
         view(
-            render.fields({s.name: s.url if isinstance(s, HttpServer) else command_line(s) for s in servers}),
+            render.fields({s.name: s.url if isinstance(s, HttpServer) else render.command(s) for s in servers}),
             "import-list",
         )
     if notes:

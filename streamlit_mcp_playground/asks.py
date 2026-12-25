@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from .types import Answer, Ask
 
@@ -33,6 +33,11 @@ class Asks:
         finally:
             self._waiting.pop(ask.id, None)
             self._on_change()
+
+    def close(self, ask_ids: Iterable[str]) -> None:
+        """Nobody waits for these any more."""
+        for ask_id in list(ask_ids):
+            self.answer(Answer(ask_id, "cancel"))
 
     def answer(self, answer: Answer) -> bool:
         """Give the answer. False when the question is closed, or already has one."""

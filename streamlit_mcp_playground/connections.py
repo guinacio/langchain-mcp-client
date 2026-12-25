@@ -32,7 +32,9 @@ from .types import Ask, Fetch, ServerView, StdioServer, ToolCall
 
 CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
 CALL_LIMIT = 300.0
+LIST_LIMIT = 30.0
 LOG_SHOWN = 4000
+PROGRESS_PAUSE = 0.2  # seconds between two reports that the page shows
 MAX_EVENT = 32 * 1024 * 1024
 
 Update = Callable[[ToolCall], None]
@@ -45,6 +47,7 @@ class Running:
     call: ToolCall
     clock: Clock = field(default_factory=Clock)
     turn_clock: Clock | None = None
+    asks: set[str] = field(default_factory=set)  # questions that close together with the call
 
 
 _current: ContextVar[Running | None] = ContextVar("current_call", default=None)
@@ -67,6 +70,8 @@ class Connection:
         self._stop = asyncio.Event()
         self._clock = Clock()
         self._running: dict[str, Running] = {}
+        self._fetching: set[Clock] = set()  # reads and prompts in progress
+        self._loose_asks: set[str] = set()  # questions that could belong to more than one call
         self._ids = itertools.count(1)
         self._log: Path | None = None
         self._sign_in: asyncio.Task[None] | None = None
@@ -148,7 +153,7 @@ class Connection:
         return StreamableHttpTransport(
             server.url,
             auth=auth or token_auth(server, self._secret),
-            httpx_client_factory=client_factory(self._rules, self._note_status),
+            httpx_client_factory=client_factory(self._rules, self._note_status, server.url),
             max_sse_event_size=MAX_EVENT,
         )
 
@@ -176,10 +181,28 @@ class Connection:
                 return
             if self._refresh.is_set():
                 self._refresh.clear()
-                self._set(**await self._lists(client))
+                await self._look_again(client)
             log = self._read_log()
             if log != self.view.log:
                 self._set(log=log)
+
+    async def _look_again(self, client: Client[Any]) -> None:
+        """Read the lists again. When that fails, the old lists stay and the connection too."""
+        work = asyncio.create_task(self._lists(client))
+        stop = asyncio.create_task(self._stop.wait())
+        try:
+            await asyncio.wait({work, stop}, timeout=LIST_LIMIT, return_when=asyncio.FIRST_COMPLETED)
+            if work.done():
+                self._set(error=None, **work.result())
+            elif not self._stop.is_set():
+                raise TimeoutError
+        except Exception as error:
+            text = redact(explain(error, self._http_status)[1], [self._secret])
+            self._set(error=f"The lists could not be read again. {text}")
+        finally:
+            for task in (work, stop):
+                task.cancel()
+            await asyncio.gather(work, stop, return_exceptions=True)
 
     @staticmethod
     def _lost(client: Client[Any]) -> bool:
@@ -272,7 +295,10 @@ class Connection:
             schema=params.requested_schema if form else None,
             url=None if form else check_url(str(params.url)),
         )
+        group = running.asks if running else self._loose_asks
+        group.add(ask.id)
         clocks = [r.clock for r in ([running] if running else self._running.values())]
+        clocks += [] if running else list(self._fetching)
         clocks += [running.turn_clock] if running and running.turn_clock else []
         answer = await _with_paused(clocks, self._asks.ask(ask))
         return ElicitResult(action=answer.action, content=answer.content if form else None)
@@ -281,17 +307,26 @@ class Connection:
 
     async def call(self, running: Running, update: Update, limit: float = CALL_LIMIT) -> mcp.CallToolResult | None:
         """Run one tool. `update` gets every state of the call. Returns None when the call itself failed."""
-        client = self.client
         running.clock = Clock()
 
         def change(**changes: Any) -> None:
             running.call = replace(running.call, **changes)
             update(running.call)
 
-        async def on_progress(done: float, total: float | None, message: str | None) -> None:
-            share = f"{done / total:.0%}" if total else f"{done:g}"
-            change(progress=f"{share} {message or ''}".strip())
+        shown = 0.0
 
+        async def on_progress(done: float, total: float | None, message: str | None) -> None:
+            nonlocal shown
+            if time.monotonic() - shown < PROGRESS_PAUSE:
+                return  # a server can send thousands of these
+            shown = time.monotonic()
+            share = f"{done / total:.0%}" if total else f"{done:g}"
+            change(progress=f"{share} {(message or '')[:200]}".strip())
+
+        if self._client is None:
+            change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
+            return None
+        client = self._client
         token = _current.set(running)
         self._running[running.call.id] = running
         change(status="running")
@@ -313,6 +348,9 @@ class Connection:
         finally:
             _current.reset(token)
             self._running.pop(running.call.id, None)
+            # On a legacy connection the question does not run inside the call, so it does not end with it.
+            self._asks.close(running.asks)
+            self._close_loose_asks()
         change(progress=None, duration_ms=running.clock.ms, **self._outcome(name, result))
         return result
 
@@ -353,7 +391,18 @@ class Connection:
         update(replace(fetch, duration_ms=round((time.monotonic() - started) * 1000)))
 
     async def _clock_for_fetch(self, work: Callable[[], Any]) -> dict[str, Any]:
-        return await Clock().run(work(), CALL_LIMIT)
+        clock = Clock()
+        self._fetching.add(clock)
+        try:
+            return await clock.run(work(), CALL_LIMIT)
+        finally:
+            self._fetching.discard(clock)
+            self._close_loose_asks()
+
+    def _close_loose_asks(self) -> None:
+        if not self._running and not self._fetching:
+            self._asks.close(self._loose_asks)
+            self._loose_asks.clear()
 
 
 async def _with_paused(clocks: list[Clock], work: Any) -> Any:

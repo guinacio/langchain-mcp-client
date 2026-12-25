@@ -89,7 +89,7 @@ def closed_history(
     for message in messages:
         done.append(message)
         if isinstance(message, AIMessage):
-            for call in message.tool_calls:
+            for call in [*message.tool_calls, *message.invalid_tool_calls]:
                 if call["id"] not in answered:
                     note = ToolMessage("This call did not finish.", tool_call_id=call["id"], status="error")
                     done.append(results.get(call["id"], note))

@@ -50,23 +50,27 @@ def names(template: str) -> list[str]:
     return list(dict.fromkeys(n for n in found if n))
 
 
+def needed(template: str) -> list[str]:
+    """The names without which the address makes no sense: all, except those after a `?` or `&`."""
+    return names("".join(m[0] for m in NAMES.finditer(template) if m[1] not in {"?", "&"}))
+
+
 def expand(template: str, values: dict[str, str]) -> str:
     """Fill in a template, by RFC 6570 for plain text values."""
 
     def one(match: re.Match[str]) -> str:
-        kind, group = match[1], match[2]
+        kind, found = match[1], []
         safe = ":/?#[]@!$&'()*+,;=" if kind in {"+", "#"} else ""
-        parts_ = [
-            (n, quote(values[n], safe=safe))
-            for n in (g.split(":")[0].rstrip("*").strip() for g in group.split(","))
-            if values.get(n)
-        ]
-        if not parts_:
+        for part in match[2].split(","):
+            name, _, length = part.strip().rstrip("*").partition(":")
+            if value := values.get(name):
+                found.append((name, quote(value[: int(length)] if length.isdigit() else value, safe=safe)))
+        if not found:
             return ""
         if kind in {"?", "&", ";"}:
-            joined = ("&" if kind != ";" else ";").join(f"{n}={v}" for n, v in parts_)
+            joined = (";" if kind == ";" else "&").join(f"{n}={v}" for n, v in found)
         else:
-            joined = {".": ".", "/": "/"}.get(kind, ",").join(v for _, v in parts_)
+            joined = {".": ".", "/": "/"}.get(kind, ",").join(v for _, v in found)
         return ("" if kind == "+" else kind) + joined
 
     return NAMES.sub(one, template)
@@ -83,8 +87,8 @@ def _read(server: ServerView, item: ResourceInfo) -> None:
             entered = form.draw([Field(n, "text", False) for n in names(item.uri)], f"res|{name}|{item.uri}")
         with st.container(horizontal=True, key="form-actions"):
             if st.button("Read", type="primary", key="read"):
-                missing = [n for n, v in entered.items() if not v]
-                if missing and not re.search(r"\{[?&]", item.uri):
+                missing = [n for n in needed(item.uri) if not entered.get(n)] if item.template else []
+                if missing:
                     problem = f"{missing[0]} is required."
                 else:
                     uri = expand(item.uri, {n: v or "" for n, v in entered.items()}) if item.template else item.uri

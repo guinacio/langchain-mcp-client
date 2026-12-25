@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -14,6 +15,8 @@ from referencing.exceptions import Unresolvable
 
 from .types import ContentBlock, PromptArgument, PromptInfo, ResourceInfo, ToolInfo
 
+CHECK_LIMIT = 1.0  # seconds for one schema check. It runs where all sessions wait for it.
+UNSURE = {"oneOf", "not", "if", "then", "else", "additionalProperties", "unevaluatedProperties", "contains"}
 UI_KEYS = {"ui", "ui/resourceUri"}
 
 
@@ -94,13 +97,32 @@ def _is_pattern(key: str, value: Any) -> bool:
     return (key == "pattern" and isinstance(value, str)) or (key == "patternProperties" and isinstance(value, dict))
 
 
+def _timed(checker: Any) -> Any:
+    """The same rules with a time limit. A small schema can refer to itself in a way that takes years to check."""
+    end = time.monotonic() + CHECK_LIMIT
+
+    def limited(rule: Any) -> Any:
+        def run(*arguments: Any) -> Any:
+            if time.monotonic() > end:
+                raise ValueError("The schema takes too long to check.")
+            return rule(*arguments)
+
+        return run
+
+    return jsonschema.validators.extend(checker, {name: limited(rule) for name, rule in checker.VALIDATORS.items()})
+
+
 def schema_errors(value: Any, schema: dict[str, Any]) -> list[str] | None:
     """Messages for each problem. None when the schema itself cannot be used. References stay in the document."""
-    schema = _without_patterns(schema)
     try:
-        checker = jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        whole, schema = schema, _without_patterns(schema)
+        checker = _timed(jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator))
         checker.check_schema(schema)
         found = sorted(checker(schema, registry=Registry()).iter_errors(value), key=lambda e: list(map(str, e.path)))
+        if schema != whole:  # without the patterns, these rules can say "wrong" about a good value
+            found = [e for e in found if not UNSURE & set(map(str, e.absolute_schema_path))]
+            if not found:
+                return None if any(checker(schema, registry=Registry()).iter_errors(value)) else []
         return [_message(error) for error in found[:5]]
     except (jsonschema.SchemaError, Unresolvable, RecursionError, TypeError, ValueError, AttributeError):
         return None

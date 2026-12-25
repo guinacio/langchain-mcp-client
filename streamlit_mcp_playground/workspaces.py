@@ -64,7 +64,7 @@ class Workspace:
         self._secrets: dict[str, str] = {}
         self._confirmed: set[str] = set()
         self._asks = Asks(self._changed)
-        self._ids = itertools.count(1)
+        self._ids, self._mark = itertools.count(1), secrets.token_hex(3)
         self._hues = itertools.count()
         self._runs: list[Run] = []
         self._turn: asyncio.Task[None] | None = None
@@ -72,13 +72,14 @@ class Workspace:
         self._calls: dict[str, ToolCall] = {}
         self._call_tasks: dict[str, asyncio.Task[Any]] = {}
         self._fetches: dict[str, Fetch] = {}
-        self._keys: set[str] = set()
+        self._hidden: set[str] = set()  # every key and token of this session, also of removed servers
 
     def _changed(self, *_: object) -> None:
         self.version += 1
 
     def _id(self, prefix: str) -> str:
-        return f"{prefix}{next(self._ids)}"
+        """Unique also between sessions, because a page can still hold an ID of a session that ended."""
+        return f"{prefix}{next(self._ids)}-{self._mark}"
 
     # What pages read ------------------------------------------------------------------------------------------
 
@@ -125,6 +126,8 @@ class Workspace:
 
     def add_example(self) -> str:
         """The one command that needs no question. It is fixed in the code."""
+        if len(self._order) >= MAX_SERVERS or (self.rules.shared and any(v.example for v in self.servers())):
+            raise Refused("There already is an example server." if self.rules.shared else "Remove a server first.")
         name = self._free_name(EXAMPLE.name)
         self._loop.call(self._start(replace(EXAMPLE, name=name), None, example=True))
         return name
@@ -163,6 +166,7 @@ class Workspace:
         name = self._free_name(server.name)
         if len(self._order) >= MAX_SERVERS:
             raise Refused(f"There are already {MAX_SERVERS} servers. Remove one first.")
+        self._secrets.pop(name, None)
         self._idle[name] = ServerView(replace(server, name=name), "closed", hue=next(self._hues))
         self._order.append(name)
         self._changed()
@@ -179,6 +183,8 @@ class Workspace:
         old = self.server(replaces) if replaces else None
         if old:
             await self._end(old.server.name)
+            if self.closed:  # in the meantime
+                return
         hue = old.hue if old else next(self._hues)
         view = ServerView(server, "connecting", example=example, hue=hue)
         if old and old.server.name in self._order:
@@ -186,8 +192,12 @@ class Workspace:
         else:
             self._order.append(server.name)
         self._idle.pop(old.server.name if old else "", None)
+        # A token belongs to the settings it was entered with. It must not reach a later server with the old name.
+        for name in {server.name, old.server.name if old else server.name}:
+            self._secrets.pop(name, None)
         if secret:
             self._secrets[server.name] = secret
+            self._hidden.add(secret)
         self._connections[server.name] = Connection(
             view, rules=self.rules, asks=self._asks, on_change=self._changed, secret=secret
         )
@@ -235,6 +245,7 @@ class Workspace:
         info = next((t for t in view.tools if t.name == tool), None) if view else None
         if view is None or info is None or view.status != "ready":
             raise Refused(f"{server} is not connected.")
+        connection = self._connections.get(server)
         call = ToolCall(self._id("m"), server, tool, arguments, "person", "running", datetime.now(UTC), kind_of(info))
         self._save(self._calls, call)
 
@@ -248,9 +259,11 @@ class Workspace:
                         self._save(self._calls, replace(call, status="declined", asked=True, duration_ms=0))
                         return
                     now = replace(call, asked=True)
-                connection = self._connections.get(server)
-                if connection is None:
-                    raise Refused(f"{server} is not connected.")
+                # The answer was for this tool on this connection, not for another one with the same name.
+                if connection is None or self._connections.get(server) is not connection:
+                    raise Refused(f"{server} was disconnected or changed. Run the tool again.")
+                if info not in connection.view.tools:
+                    raise Refused(f"{server} changed this tool. Look at it and run it again.")
                 await connection.call(Running(now), lambda c: self._save(self._calls, c))
             except asyncio.CancelledError:
                 last = self._calls[call.id]
@@ -259,15 +272,14 @@ class Workspace:
                 raise
             except Refused as error:
                 self._save(self._calls, replace(call, status="error", error=str(error), duration_ms=0))
-            finally:
-                self._call_tasks.pop(call.id, None)
 
         self._spawn(call.id, work())
         return call.id
 
     def _spawn(self, key: str, work: Any) -> None:
         async def start() -> None:
-            self._call_tasks[key] = asyncio.create_task(work)
+            task = self._call_tasks[key] = asyncio.create_task(work)
+            task.add_done_callback(lambda _: self._call_tasks.pop(key, None))
 
         self._loop.call(start())
 
@@ -337,7 +349,7 @@ class Workspace:
         attachment: Attachment | None = None,
     ) -> None:
         if key:
-            self._keys.add(key)
+            self._hidden.add(key)
 
         async def start() -> None:
             if self.answering:
@@ -374,7 +386,7 @@ class Workspace:
         name = type(error).__name__
         if name == "GraphRecursionError":
             return f"Stopped after {agent.MAX_STEPS} steps without a final answer."
-        text = redact(str(error) or explain(error)[1], [*self._keys, *self._secrets.values(), *_env_keys()])
+        text = redact(str(error) or explain(error)[1], [*self._hidden, *_env_keys()])
         return f"{name}: {text[:600]}"
 
     def stop(self) -> None:
@@ -407,7 +419,9 @@ class Workspace:
             "manual_calls": [c for c in list(self._calls.values()) if c.caller == "person"],
         }
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_plain)
-        return redact(text, [*self._keys, *self._secrets.values(), *_env_keys()])
+        # In JSON some characters are written in another way, so look for that form too.
+        known = [*self._hidden, *_env_keys()]
+        return redact(text, [*known, *(json.dumps(k, ensure_ascii=False)[1:-1] for k in known if k)])
 
     # Life -----------------------------------------------------------------------------------------------------
 
@@ -423,7 +437,7 @@ class Workspace:
             await asyncio.wait(tasks, timeout=5)
         await asyncio.gather(*(c.close() for c in self._connections.values()), return_exceptions=True)
         self._secrets.clear()
-        self._keys.clear()
+        self._hidden.clear()
 
 
 def _unfinished(run: Run, new: list[BaseMessage]) -> str:

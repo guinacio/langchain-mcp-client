@@ -51,7 +51,7 @@ def _form(server: ServerView, tool: ToolInfo) -> None:
     with st.container(key="form"):
         view(render.tool_head(tool, server), "tool-head")
         if as_json:
-            text = st.text_area("Arguments as JSON", key=f"{key}|json", height=180, placeholder="{}")
+            text = st.text_area("Arguments as JSON", key=f"json|{key}", height=180, placeholder="{}")
             values, problems = forms.parse(text)
         else:
             entered = form.draw(fields, key)
@@ -82,7 +82,7 @@ def _switch(key: str, values: dict | None) -> None:
     """To the JSON editor with what is in the form, or back to the form."""
     state.json = values is not None
     if values is not None:
-        state[f"{key}|json"] = json.dumps(values, indent=2, ensure_ascii=False)
+        state[f"json|{key}"] = json.dumps(values, indent=2, ensure_ascii=False)
 
 
 def _last(server: ServerView, tool: ToolInfo):

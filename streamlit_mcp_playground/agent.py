@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import warnings
 from collections.abc import Awaitable, Callable
@@ -14,8 +15,9 @@ from typing import Any
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, RemoveMessage, ToolMessage
 from langchain_core.tools import BaseTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from mcp import types as mcp
 
 from .asks import Asks
@@ -81,8 +83,10 @@ class _Recorder:
         result = await self._connection.call(running, self._update)
         if result is None:
             return mcp.CallToolResult(content=[_text(running.call.error or "The call failed.")], is_error=True)
-        content = [_for_model(block) for block in result.content]
         structured = result.structured_content
+        content = [_for_model(block) for block in result.content]
+        if not content and structured is not None:  # the model reads only the content
+            content = [_for_model(_text(json.dumps(structured, ensure_ascii=False)))]
         return mcp.CallToolResult(content=content, structured_content=structured, is_error=bool(result.is_error))
 
 
@@ -125,6 +129,13 @@ class Trace(AgentMiddleware):
     def update(self, call: ToolCall) -> None:
         self.add(ToolCallChanged(call))
 
+    def left_out(self, item: Offered, why: str) -> None:
+        text = f"The model does not get this tool, because its input schema cannot be used. {why[:200]}"
+        name = item.connection.view.server.name
+        call_id, now = f"{self._run.id}-c{next(self._numbers)}", datetime.now(UTC)
+        call = ToolCall(call_id, name, item.info.name, {}, "model", "error", now, kind_of(item.info))
+        self.update(replace(call, error=text, duration_ms=0, offset_ms=self._run.clock.ms))
+
     async def awrap_model_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         clock = self._run.clock
         step = ModelStep(f"{self._run.id}-s{next(self._numbers)}", clock.ms, None)
@@ -153,17 +164,27 @@ class Trace(AgentMiddleware):
             text = "There is no tool with this name."
             self.update(replace(call, status="error", error=text, duration_ms=0))
             return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
-        if must_ask(found.info, self._policy()):
-            allowed = await self._ask(replace(call, status="waiting"), found.info)
+        # The server can change its tools in the middle of a turn. The rule is about what the tool is now.
+        info = self._now(found)
+        if info and must_ask(info, self._policy()):
+            allowed = await self._ask(replace(call, status="waiting", kind=kind_of(info)), info)
             if not allowed:
                 text = "The person declined this call. Do not try it again unless they ask."
                 return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
-            call = replace(call, asked=True)
+            call = replace(call, asked=True, kind=kind_of(info))
+        if info is None or self._now(found) != info:
+            text = "The server changed or removed this tool, so the call did not run."
+            self.update(replace(call, status="error", error=text, duration_ms=0))
+            return self._keep(ToolMessage(text, tool_call_id=wanted["id"], status="error"))
         token = _running.set(Running(call, turn_clock=self._run.clock))
         try:
             return self._keep(await handler(request))
         finally:
             _running.reset(token)
+
+    @staticmethod
+    def _now(found: Offered) -> Info | None:
+        return next((t for t in found.connection.view.tools if t.name == found.info.name), None)
 
     async def _ask(self, call: ToolCall, info: Info) -> bool:
         ask = Ask(self._asks.new_id(), "approval", call.server, call.id, "", arguments=call.arguments, tool=info)
@@ -187,11 +208,17 @@ class Trace(AgentMiddleware):
         return message
 
 
-async def _tools(offered: list[Offered], update: Callable[[ToolCall], None]) -> list[BaseTool]:
+async def _tools(offered: list[Offered], trace: Trace) -> list[BaseTool]:
+    """The tools for the model. One that cannot be described to it is left out, and the trace says so."""
     tools = []
     for item in offered:
         raw = mcp.Tool(name=item.info.name, description=item.info.description, input_schema=item.info.input_schema)
-        tool = await as_langchain_tool(raw, _Recorder(item.connection, update))  # type: ignore[arg-type]
+        tool = await as_langchain_tool(raw, _Recorder(item.connection, trace.update))  # type: ignore[arg-type]
+        try:
+            convert_to_openai_tool(tool)
+        except Exception as error:
+            trace.left_out(item, f"{type(error).__name__}: {error}")
+            continue
         tools.append(tool.model_copy(update={"name": item.alias}))
     return tools
 
@@ -200,7 +227,7 @@ async def answer(
     model: BaseChatModel, trace: Trace, offered: list[Offered], messages: list[BaseMessage], new: list[BaseMessage]
 ) -> None:
     """Run one turn. Finished messages are added to `new` as they arrive, so they survive a stop or a failure."""
-    agent = create_agent(model, await _tools(offered, trace.update), middleware=[trace])
+    agent = create_agent(model, await _tools(offered, trace), middleware=[trace])
     streamed: set[str] = set()
     last: AIMessage | None = None
     stream = agent.astream(
@@ -214,7 +241,12 @@ async def answer(
                 trace.add(TextDelta(trace.step, text))
             continue
         for update in data.values():
-            for message in (update or {}).get("messages", []) if isinstance(update, dict) else []:
+            found = (update or {}).get("messages", []) if isinstance(update, dict) else []
+            if any(isinstance(m, RemoveMessage) for m in found):
+                # LangChain repaired the conversation and sends all of it again. Only the added answers are new.
+                known = {m.tool_call_id for m in [*messages, *new] if isinstance(m, ToolMessage)}
+                found = [m for m in found if isinstance(m, ToolMessage) and m.tool_call_id not in known]
+            for message in found:
                 new.append(message)
                 if isinstance(message, AIMessage):
                     last = message
