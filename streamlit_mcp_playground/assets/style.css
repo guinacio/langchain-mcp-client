@@ -283,6 +283,8 @@
 .mcp :is(.decide, .end) { scroll-margin-bottom: 106px; }
 :root:has(.mcp :is(.attached, .stop)) .mcp :is(.decide, .head, .end) { scroll-margin-bottom: 158px; }
 
+.st-key-v-beat { display: none; }
+
 /* Narrow: the panel covers the chat instead of squeezing it */
 @media (max-width: 1200px) {
   .st-key-panel { box-shadow: 0 0 0 100vmax var(--dim); }

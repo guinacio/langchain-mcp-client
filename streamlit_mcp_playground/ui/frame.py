@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import streamlit as st
 
 from .. import models, server_list
@@ -126,6 +128,8 @@ def heart(space: Workspace, drawn: int) -> None:
         nonlocal first
         inside, first = first, False
         now = workspace()  # also tells the workspace that the page is open
+        # The browser looks at this mark. When it stops changing, `view.js` asks for a new run.
+        view(h("i", {"beat": [LOOK if busy else HEARTBEAT, time.monotonic()]}), "beat")
         if state.adding or state.setup:
             return  # a new run would take the focus and the text from a field of the dialog
         if inside and busy:

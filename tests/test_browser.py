@@ -372,6 +372,17 @@ def test_two_answers_at_once_do_not_break_the_page(page: Page) -> None:
         expect(page.locator(".stop")).to_have_count(0)
 
 
+def test_the_page_goes_on_when_the_timer_of_streamlit_is_lost(page: Page) -> None:
+    start_example(page)
+    ask(page, "Renew loan 881.")
+    page.get_by_role("button", name="Allow once").wait_for()
+    page.evaluate("() => { for (let i = 1; i < 100000; i++) if (i !== window._mcpWatch) clearInterval(i); }")
+    page.get_by_role("button", name="Allow once").click()
+    form = page.locator("[class*=st-key-asked-]")
+    form.get_by_role("button", name="Decline").click()
+    expect(page.locator(".stop")).to_have_count(0)
+
+
 def test_a_new_dialog_is_empty(page: Page) -> None:
     for _ in range(3):
         page.locator(".side button", has_text="Add").click()

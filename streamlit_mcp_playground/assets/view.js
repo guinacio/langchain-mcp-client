@@ -10,6 +10,20 @@ const SIZES = new Set(["left", "width", "second"]);
 const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
 const seen = new Set(); // questions that were scrolled into view
 
+// The page draws itself again with a timer of Streamlit. When a click arrives at a bad moment, that timer can get lost.
+// Then the page would stand still, and the session would end. So this looks whether the timer still leaves its mark.
+// The browser can load this script more than once, so what the copies share is on `window`.
+const life = (window._mcpLife ||= { every: 0, at: 0, look: null });
+clearInterval(window._mcpWatch);
+window._mcpWatch = setInterval(() => {
+  if (!life.at || !life.look) return;
+  // A new run takes the focus from a field of a dialog, so there it waits as long as the session allows.
+  const patience = document.querySelector("[role=dialog]") ? 90_000 : life.every * 1.5 + 4000;
+  if (performance.now() - life.at < patience) return;
+  life.at = performance.now();
+  life.look();
+}, 1000);
+
 function setAttributes(el, tag, attributes) {
   const old = el._attributes || {};
   for (const name of Object.keys(old)) if (!(name in attributes)) clear(el, name);
@@ -19,6 +33,7 @@ function setAttributes(el, tag, attributes) {
     else if (FLAGS.has(name)) el[name] = Boolean(value);
     else if (name === "act") el._act = value;
     else if (name === "focus" || name === "follow") el._look = [name, value];
+    else if (name === "beat") Object.assign(life, { every: Number(value[0]) * 1000, at: performance.now() });
     else if (name === "size") {
       for (const [key, number] of Object.entries(value)) {
         if (SIZES.has(key)) el.style.setProperty(`--${key}`, `${Number(number) || 0}%`);
@@ -127,6 +142,7 @@ export default function ({ data, parentElement, setTriggerValue }) {
   if (data.theme) root.style.colorScheme = data.theme === "dark" ? "dark" : "light";
   update(root, [data.tree]);
   look(root);
+  if (root.querySelector(":scope > .top")) life.look = () => setTriggerValue("act", ["look"]);
   root.onclick = (event) => {
     let el = event.target;
     while (el && el !== root && !el._act) el = el.parentNode;

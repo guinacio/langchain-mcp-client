@@ -96,6 +96,8 @@ def act(command: Any) -> None:
     if not isinstance(command, list) or not command or not all(isinstance(part, str) for part in command):
         return
     verb, *arguments = command
+    if verb == "look":
+        return  # only a new run, see `heart`
     if (handler := ACTIONS.get(verb)) and len(arguments) == handler.__code__.co_argcount:
         state.notice = None
         handler(*arguments)
