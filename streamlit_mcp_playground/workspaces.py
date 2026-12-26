@@ -486,7 +486,8 @@ class Workspace:
                 }
                 for v in self.servers()
             ],
-            "chat": self.turns(),
+            # What came of a Stop arrives after the end of the turn. Only the table of calls has it.
+            "chat": [replace(t, steps=tuple(self._calls.get(s.id, s) for s in t.steps)) for t in self.turns()],
             "manual_calls": [c for c in list(self._calls.values()) if c.caller == "person"],
         }
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_plain)

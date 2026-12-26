@@ -33,6 +33,7 @@ EXAMPLE = ("-m", "streamlit_mcp_playground.example_server", "--http")
 def quick(monkeypatch):
     """The test server asks for a look each 50 ms. The app would wait longer."""
     monkeypatch.setattr(tasks, "MIN_PAUSE", 0.05)
+    monkeypatch.setattr(tasks, "OUTAGE", 0.2)
 
 
 def run(space, server, tool, **arguments) -> ToolCall:
@@ -313,7 +314,67 @@ def settled_note(space, call_id) -> str:
     return until(lambda: (n := space.call(call_id).task.note) and n != tasks.STOPPING and n)
 
 
+def test_stop_of_an_ordinary_tool_keeps_it_from_finishing(space):
+    """Review 1: for 5 seconds after its start, Stop did not reach a tool that is no task."""
+    name = connect(space, ODD)
+    call_id = space.run_tool(name, "writes", {})
+    time.sleep(0.3)
+    space.cancel_call(call_id)
+    assert settled(space, call_id).error is None
+    time.sleep(2)
+    assert not seen(space, name, "finished")
+
+
+def test_stop_says_when_the_tool_had_already_finished(space):
+    call_id = space.run_tool(connect(space, ODD), "quick_and_plain", {})
+    time.sleep(0.1)
+    space.cancel_call(call_id)
+    call = settled(space, call_id)
+    assert (call.status, call.error) == ("cancelled", "The tool had already finished on the server.")
+
+
+def test_the_last_look_after_a_stop_is_at_the_limit(space, monkeypatch):
+    """Review 5: with a long poll interval the app looked once and gave up."""
+    monkeypatch.setattr(tasks, "STOP_LIMIT", 0.4)
+    call_id = space.run_tool(connect(space, ODD), "slow_to_stop", {})
+    until(lambda: (t := space.call(call_id).task) and len(t.steps) > 1)
+    space.cancel_call(call_id)
+    assert settled(space, call_id).task.note == tasks.STOPPED
+
+
+def test_many_stops_leave_nothing_behind(space):
+    """Review 7: a second Stop at the wrong moment left an entry, and each later disconnect waited for it."""
+    name = connect(space, ODD)
+    for number in range(12):
+        call_id = space.run_tool(name, "never", {})
+        until(lambda call_id=call_id: space.call(call_id).task)
+        task = space._call_tasks[call_id]
+        space._loop.call(_cancel_twice(task, number % 4))
+        settled(space, call_id)
+    assert not space._connections[name]._following
+
+
+async def _cancel_twice(task, steps):
+    task.cancel()
+    for _ in range(steps):
+        await asyncio.sleep(0)
+    task.cancel()
+
+
 # The end of the connection and of the session
+
+
+@pytest.mark.parametrize("way", ["disconnect", "stop first"])
+def test_disconnect_before_the_id_is_known_stops_the_task(space, way):
+    """Review 2: the task went on. Over stdio the end of the process hides this, so the log must show the cancel."""
+    name = connect(space, ODD)
+    call_id = space.run_tool(name, "late", {})
+    time.sleep(0.2)
+    if way == "stop first":
+        space.cancel_call(call_id)
+    space.disconnect(name)
+    call = settled(space, call_id)
+    assert (call.status, call.task.note) == ("cancelled" if way == "stop first" else "error", tasks.STOPPED)
 
 
 @pytest.mark.parametrize("tool", ["never", "asks", "silent"])
@@ -323,7 +384,7 @@ def test_disconnect_stops_the_task_first(space, tool):
     until(lambda: space.asks() if tool == "asks" else space.call(call_id).task)
     space.disconnect(name)
     call = finished(space, call_id)
-    assert (call.status, call.error) == ("error", "The connection ended before the task did.")
+    assert (call.status, call.error) == ("error", "The connection ended before the call did.")
     assert "tasks/cancel" in space.server(name).log or call.task.note == tasks.STOPPED
     until(lambda: space.call(call_id).task.note != tasks.STOPPING)
     assert not space.busy
@@ -377,6 +438,51 @@ def test_wrong_answers_about_a_task(space, tool, text):
 
 def test_a_few_failed_looks_do_not_end_the_call(space):
     assert run(space, connect(space, ODD), "hiccup").status == "done"
+
+
+def test_an_outage_does_not_end_a_task(space, monkeypatch):
+    """Review 4: three failed looks in a row ended the call, also when they were close together."""
+    monkeypatch.setattr(tasks, "OUTAGE", 30)
+    monkeypatch.setattr(tasks, "REQUEST_LIMIT", 0.1)
+    monkeypatch.setattr(tasks, "MAX_PAUSE", 0.1)
+    name = connect(space, ODD)
+    assert run(space, name, "outage").status == "done"
+    assert not seen(space, name, "tasks/cancel")
+
+
+@pytest.mark.parametrize(
+    ("tool", "text"),
+    [
+        ("says_the_id", "The task failed. Task (ID) broke"),
+        ("forgets_and_says_the_id", "Task (ID) not found\\u202e"),
+    ],
+)
+def test_the_id_in_a_text_of_the_server_is_hidden(space, tool, text):
+    """Review 3: an error text took the ID to the model and into the export."""
+    call = run(space, connect(space, ODD), tool)
+    assert call.error == text
+    assert call.task.id not in space.export()
+
+
+def test_an_unknown_task_is_not_stopped(space):
+    """Review 6."""
+    name = connect(space, ODD)
+    assert run(space, name, "forgotten").task.note == ""
+    assert not space.busy
+    assert not seen(space, name, "tasks/cancel")
+
+
+def test_only_a_state_counts_as_an_answer_about_a_task(space):
+    """Review 9."""
+    call = run(space, connect(space, ODD), "created_again")
+    assert (call.status, call.error) == ("error", "The server sent an answer that does not fit to tasks/get.")
+
+
+def test_a_flood_of_questions_ends_the_task_at_the_first_look(space):
+    """Review 10."""
+    name = connect(space, ODD)
+    call_id = space.run_tool(name, "many_questions", {})
+    assert settled(space, call_id).error == "The task asked more than 20 questions."
 
 
 def test_a_server_that_stops_answering(space, monkeypatch):
@@ -540,6 +646,9 @@ def test_stop_in_the_chat_stops_the_task(space):
     call = space.call(call_id)
     assert (call.status, call.task.note) == ("cancelled", tasks.STOPPED)
     assert len(seen(space, name, "tasks/cancel")) == 1
+    text = space.export()  # review 8: it had the state before the end of the turn
+    assert tasks.STOPPED in text
+    assert tasks.STOPPING not in text
 
 
 def test_a_task_waits_for_the_approval(space):

@@ -33,8 +33,8 @@ TASK_LIMIT = 1800.0  # seconds, or the `ttlMs` of the task when that is shorter
 PAUSE, MIN_PAUSE, MAX_PAUSE = 2.0, 0.5, 60.0  # seconds between two looks. The server suggests a value.
 REQUEST_LIMIT = 30.0
 STOP_LIMIT = 10.0  # seconds that the app waits for the server to say that the task has stopped
-CREATED_WITHIN = 5.0  # seconds in which a server is expected to answer with a task, or not
-MISSES = 3  # looks in a row that can fail
+CREATED_WITHIN = 1.0  # seconds in which a server is expected to answer with a task, or not
+MISSES, OUTAGE = 3, 30.0  # looks in a row that fail, and seconds since the first of them, before the app gives up
 MAX_QUESTIONS = 20  # of one task
 MAX_ID = 1000
 SAID = 300  # characters of a status message
@@ -122,15 +122,30 @@ def read(raw: dict[str, Any], task_id: str | None = None) -> State:
     status = raw.get("status")
     if not isinstance(status, str) or status not in STATUSES:
         raise Refused("The server sent a task state that does not exist.")
+    questions = raw.get("inputRequests")
+    if isinstance(questions, dict) and len(questions) > MAX_QUESTIONS:
+        raise Refused(f"The task asked more than {MAX_QUESTIONS} questions.")
     message, ttl, pause = raw.get("statusMessage"), _seconds(raw.get("ttlMs")), _seconds(raw.get("pollIntervalMs"))
     return State(
         id=found,
         status=status,
-        message=visible(message[:SAID], lines=False) if isinstance(message, str) else "",
+        message=said(message, found, SAID, lines=False),
         pause=min(MAX_PAUSE, max(MIN_PAUSE, pause or PAUSE)),
         limit=min(TASK_LIMIT, ttl or TASK_LIMIT),
         raw=raw,
     )
+
+
+def said(text: Any, task_id: str, limit: int, lines: bool = True) -> str:
+    """A text of the server about a task: cut, with hidden characters shown, and without the ID.
+
+    On some servers, who knows the ID can read the result. Error texts often have it, and they go to the model.
+    """
+    if not isinstance(text, str):
+        return ""
+    if len(task_id) >= 8:  # a shorter one is no secret, and could be a part of any word
+        text = text.replace(task_id, "(ID)")
+    return visible(text[:limit], lines=lines)
 
 
 def _seconds(value: Any) -> float | None:
@@ -154,11 +169,11 @@ class Task:
     _questions: dict[str, asyncio.Task[dict[str, Any]]] = field(default_factory=dict)  # until the answer is sent
     _answered: set[str] = field(default_factory=set)  # the server has these answers
     _asked: int = 0
+    _missed: list[float] = field(default_factory=list)  # when the last looks failed, one after the other
     _ready: asyncio.Event = field(default_factory=asyncio.Event)
 
     async def follow(self) -> mcp.CallToolResult:
         """The result of the task. The app looks again after the time that the server suggests."""
-        misses = 0
         self._show("tools/call")
         look_now = self.state.status != "working"  # the first answer has no result and no question
         try:
@@ -167,19 +182,16 @@ class Task:
                     await self._wait()
                 look_now = False
                 try:
-                    if self._answers_ready():
-                        await self._send_answers()
+                    if answers := self._answers():
+                        await self._send(answers)
+                        self._missed.clear()
                         continue  # and give the server time to go on
                     self.state = read(await self._request("tasks/get"), self.state.id)
                 except (MCPError, TimeoutError, ValidationError) as error:
-                    misses += 1
-                    if misses >= MISSES or (isinstance(error, MCPError) and error.code in FINAL_ERRORS):
-                        if isinstance(error, TimeoutError):  # for the caller, that is the limit of the whole call
-                            raise Refused("The server did not answer in time.") from None
-                        raise
+                    self._miss(error)
                     self._over()
                     continue
-                misses = 0
+                self._missed.clear()
                 self.ended = self.state.status in ENDED
                 self._show("tasks/get")
                 if self.ended:
@@ -190,11 +202,24 @@ class Task:
             for question in self._questions.values():
                 question.cancel()
 
+    def _miss(self, error: Exception) -> None:
+        """A request about the task failed. Raises when there is no use in another try."""
+        self._missed.append(time.monotonic())
+        final = isinstance(error, MCPError) and error.code in FINAL_ERRORS
+        if not final and (len(self._missed) < MISSES or self._missed[-1] - self._missed[0] < OUTAGE):
+            return
+        if isinstance(error, TimeoutError):  # for the caller, that is the limit of the whole call
+            raise Refused("The server did not answer in time.") from None
+        if isinstance(error, MCPError):
+            raise MCPError(error.code, said(error.message, self.state.id, WHY)) from None
+        raise error
+
     async def _wait(self) -> None:
-        """Until it is time to look again, or until the person has answered."""
+        """Until it is time to look again, or until the person has answered. After a failed look, twice as long."""
         left = self.state.limit - self.running.clock.seconds
+        pause = min(MAX_PAUSE, self.state.pause * 2 ** min(10, len(self._missed)))
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._ready.wait(), max(MIN_PAUSE, min(self.state.pause, left)))
+            await asyncio.wait_for(self._ready.wait(), max(MIN_PAUSE, min(pause, left)))
         self._ready.clear()
 
     def _over(self) -> None:
@@ -205,9 +230,16 @@ class Task:
         # `name_param` puts the ID in the header `Mcp-Name`, as the specification says for HTTP.
         wire = Method(method, _Params, _Any, name_param="taskId")
         params = _Params(task_id=self.state.id, **more)
-        async with asyncio.timeout(REQUEST_LIMIT):
-            found = await self.client.session.request(wire, params)
-        return found.model_extra or {}
+        try:
+            async with asyncio.timeout(REQUEST_LIMIT):
+                found = await self.client.session.request(wire, params)
+        except MCPError as error:
+            self.ended = self.ended or (method == "tasks/get" and error.code == mcp.INVALID_PARAMS)
+            raise
+        raw = found.model_extra or {}
+        if raw.get("resultType", "complete") != "complete":
+            raise Refused(f"The server sent an answer that does not fit to {method}.")
+        return raw
 
     def _show(self, method: str) -> None:
         """Tell the page. While the person fills in an answer, only a new status counts."""
@@ -219,8 +251,7 @@ class Task:
         info = TaskInfo(state.id, state.status, state.message, _added(old.steps if old else (), method, answer))
         running = self.running.call.status == "running"
         default = "needs an answer" if state.status == "input_required" else "is running on the server"
-        said = state.message or f"The task {default}."
-        self.running.change(task=info, progress=said if running else None)
+        self.running.change(task=info, progress=(state.message or f"The task {default}.") if running else None)
 
     def _result(self) -> mcp.CallToolResult:
         raw = self.state.raw
@@ -228,9 +259,8 @@ class Task:
             raise Refused(f"The server stopped the task. {self.state.message}".strip())
         if self.state.status == "failed":
             error = raw.get("error")
-            said = error.get("message") if isinstance(error, dict) else None
-            said = said if isinstance(said, str) and said else self.state.message
-            raise Refused(f"The task failed. {visible(said[:WHY])}".strip())
+            why = said(error.get("message"), self.state.id, WHY) if isinstance(error, dict) else ""
+            raise Refused(f"The task failed. {why or self.state.message}".strip())
         result = raw.get("result")
         if not isinstance(result, dict) or result.get("resultType", "complete") != "complete":
             raise Refused("The task ended without a result.")
@@ -255,12 +285,13 @@ class Task:
             self._questions[key] = asyncio.create_task(self._answer(wanted[key]))
             self._questions[key].add_done_callback(lambda _: self._ready.set())
 
-    def _answers_ready(self) -> bool:
-        """All questions have an answer. They go out together, because a server can refuse a part of them."""
+    def _answers(self) -> dict[str, Any]:
+        """The answers, when all questions have one. A server can refuse a part of them, so they go out together."""
         done = [question for question in self._questions.values() if question.done()]
         for question in done:
             question.result()  # raises when it could not be shown. Then the task cannot go on.
-        return bool(done) and len(done) == len(self._questions)
+        complete = len(done) == len(self._questions)
+        return {key: question.result() for key, question in self._questions.items()} if complete else {}
 
     async def _answer(self, raw: Any) -> dict[str, Any]:
         """A question inside a task goes the same way as one outside of it."""
@@ -271,11 +302,11 @@ class Task:
         context = ClientRequestContext(session=self.client.session, request_id="task")
         answer = await self.client.session.dispatch_input_request(context, request)
         if isinstance(answer, mcp.ErrorData):
-            raise Refused(f"The question of the task could not be shown. {visible(answer.message[:SAID])}")
+            why = said(answer.message, self.state.id, SAID)
+            raise Refused(f"The question of the task could not be shown. {why}".strip())
         return answer.model_dump(by_alias=True, mode="json", exclude_none=True)
 
-    async def _send_answers(self) -> None:
-        answers = {key: question.result() for key, question in self._questions.items()}
+    async def _send(self, answers: dict[str, Any]) -> None:
         await self._request("tasks/update", input_responses=answers)
         self._answered |= set(answers)
         self._questions.clear()
@@ -300,24 +331,25 @@ class Task:
             self._show("tools/call")
         self._say(STOPPING)
         until = time.monotonic() + STOP_LIMIT
-        said = NOT_SURE
+        note, last = NOT_SURE, False
         try:
             # Whatever goes wrong here, the person reads that the app does not know.
             with contextlib.suppress(Exception):
-                async with asyncio.timeout(STOP_LIMIT):
+                async with asyncio.timeout(STOP_LIMIT + 5):  # the last look gets some time too
                     await self._request("tasks/cancel")
                     self._note("tasks/cancel", "accepted")
-                    while said == NOT_SURE:
+                    while True:
                         self.state = read(await self._request("tasks/get"), self.state.id)
                         self._note("tasks/get", self.state.status)
                         if self.state.status in ENDED:
-                            said = STOPPED if self.state.status == "cancelled" else TOO_LATE
-                        elif time.monotonic() + self.state.pause > until:
+                            note = STOPPED if self.state.status == "cancelled" else TOO_LATE
+                        if last or note != NOT_SURE:
                             break
-                        else:
-                            await asyncio.sleep(self.state.pause)
+                        left = max(0.0, until - time.monotonic())
+                        last = self.state.pause >= left
+                        await asyncio.sleep(min(self.state.pause, left))
         finally:
-            self._say(said)
+            self._say(note)
 
 
 def _added(steps: tuple[TaskStep, ...], method: str, answer: str) -> tuple[TaskStep, ...]:

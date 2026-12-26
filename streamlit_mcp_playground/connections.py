@@ -69,7 +69,7 @@ class Connection:
         self._sign_in: asyncio.Task[None] | None = None
         self._given_up: str | None = None
         self._refresh = asyncio.Event()
-        self._following: set[str] = set()  # calls that a server runs as a task
+        self._following: set[str] = set()  # calls in progress on a server that can turn them into tasks
         self._leaving: set[asyncio.Task[None]] = set()  # calls that the person stopped, and the server must hear of it
         self._ending = asyncio.Event()  # the client is about to close
         self._http_status = 200  # the last one. The library does not pass it on with an error.
@@ -196,7 +196,7 @@ class Connection:
                 self._set(log=log)
 
     async def _settle(self) -> None:
-        """End the calls that follow a task. When the person disconnects, the server is first asked to stop them."""
+        """End the calls that are, or could become, a task. On a disconnect the server is first asked to stop them."""
         self._ending.set()
         end = time.monotonic() + SETTLE_LIMIT
         while (self._following or (self._stop.is_set() and self._leaving)) and time.monotonic() < end:  # noqa: ASYNC110
@@ -367,11 +367,13 @@ class Connection:
         self._running[running.call.id] = running
         running.change(status="running")
         task: tasks.Task | None = None
+        if tasks.offered_by(self._client):
+            self._following.add(running.call.id)
         try:
             result = await self._send(self._client, running, limit)
             if isinstance(result, tasks.Started):
                 task = _task(self._client, running, result)
-                result = await self._follow(task)
+                result = await self._until_the_end(asyncio.create_task(task.follow()))
             took = running.clock.ms
             tool = next((t for t in self.view.tools if t.name == running.call.tool), None)
             found = await outcome(result, tool)
@@ -393,6 +395,7 @@ class Connection:
             self._asks.close(running.asks)
             self._close_loose_asks()
             running.over = True
+            self._following.discard(running.call.id)
             if task and not task.ended:
                 self._leave(task.stop())
         running.change(progress=None, duration_ms=took, **found)
@@ -402,24 +405,27 @@ class Connection:
         """The request `tools/call`, until the server answers it."""
         progress = Progress(running)
         call, running.sent = running.call, time.monotonic()
-        work = asyncio.create_task(client.call_tool_mcp(call.tool, call.arguments, progress_handler=progress.report))
+        request = client.call_tool_mcp(call.tool, call.arguments, progress_handler=progress.report)
         try:
-            return await running.clock.run(asyncio.shield(work), limit)
-        except asyncio.CancelledError:
-            if tasks.offered_by(client) and running.sent is not None:
+            if not tasks.offered_by(client):
+                return await running.clock.run(request, limit)
+            work = asyncio.create_task(request)
+            try:
+                return await running.clock.run(self._until_the_end(asyncio.shield(work)), limit)
+            except (asyncio.CancelledError, Refused):
+                if running.sent is None:  # a question is open. No answer may go out any more.
+                    work.cancel()
                 self._leave(self._late(client, running, work))
-            else:
+                raise
+            except TimeoutError:
                 await _cancelled(work)
-            raise
-        except TimeoutError:
-            await _cancelled(work)
-            raise
+                raise
         finally:
             progress.close()
 
     @staticmethod
     async def _late(client: Client[Any], running: Running, work: asyncio.Task[mcp.CallToolResult]) -> None:
-        """The person stopped the call before the server answered.
+        """The call ended here before the server answered.
 
         The answer can be the ID of a task, and without it nobody can stop the task. So this waits for a moment. When
         the server takes longer, it runs the tool as an ordinary call, and that ends together with the request.
@@ -427,26 +433,28 @@ class Connection:
         try:
             left = tasks.CREATED_WITHIN - (time.monotonic() - (running.sent or 0))
             await asyncio.wait({work}, timeout=max(0.0, left))
-            if work.done() and not work.exception() and isinstance(found := work.result(), tasks.Started):
+            if not work.done() or work.cancelled() or work.exception():
+                return
+            if isinstance(found := work.result(), tasks.Started):
                 await _task(client, running, found).stop()
+            elif running.call.status == "cancelled":
+                running.change(error="The tool had already finished on the server.")
         except Refused:
             pass  # a task that this app cannot name, so it cannot stop it
         finally:
             await _cancelled(work)
 
-    async def _follow(self, task: tasks.Task) -> mcp.CallToolResult:
-        """Until the task ends. It cannot end here any more when the client closes."""
-        self._following.add(task.running.call.id)
-        work, ending = asyncio.create_task(task.follow()), asyncio.create_task(self._ending.wait())
+    async def _until_the_end(self, work: asyncio.Future[mcp.CallToolResult]) -> mcp.CallToolResult:
+        """The result of `work`. When the client closes, nothing can end here any more."""
+        ending = asyncio.create_task(self._ending.wait())
         try:
             await asyncio.wait({work, ending}, return_when=asyncio.FIRST_COMPLETED)
             if work.done():
                 return work.result()
-            raise Refused("The connection ended before the task did.")
+            raise Refused("The connection ended before the call did.")
         finally:
             ending.cancel()
             await _cancelled(work)
-            self._following.discard(task.running.call.id)
 
     def _leave(self, work: Coroutine[Any, Any, None]) -> None:
         job = asyncio.create_task(work)
@@ -528,7 +536,7 @@ def _task(client: Client[Any], running: Running, started: tasks.Started) -> task
     return tasks.Task(client, running, tasks.read(started.raw))
 
 
-async def _cancelled(work: asyncio.Task[Any]) -> None:
+async def _cancelled(work: asyncio.Future[Any]) -> None:
     work.cancel()
     await asyncio.gather(work, return_exceptions=True)
 

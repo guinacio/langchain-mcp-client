@@ -228,7 +228,7 @@ Built on the branch `feature/mcp-tasks`. This section says what the code does.
 |---|---|
 | `tasks.py` (new) | The extension that the client declares, the check of each state, the loop, the questions, the cancel. No Streamlit. |
 | `Connection.call` | Sends `tools/call`. A plain result ends the call, as before. A task is followed until it ends. |
-| `Connection._late` | Stop can come before the task ID. The app then waits until 5 s after the request for the ID, and cancels the task. An ordinary call that is older than that is cancelled at once, as before. On a server without tasks nothing changed. |
+| `Connection._late` | Stop can come before the task ID. The app then waits until 1 s after the request for the ID, and cancels the task. An ordinary call that is older than that is cancelled at once, as before. On a server without tasks nothing changed. |
 | `Connection._settle` | On **Disconnect**, and when a session closes, the tasks are cancelled before the client closes. It takes at most 3 s. |
 | `ToolCall.task` | ID, status, message, the log for the Task tab, and what came of Stop. `CallStatus` stays. |
 
@@ -241,7 +241,7 @@ What the loop does:
 
 - It waits `pollIntervalMs` between two looks, but at least 0.5 s and at most 60 s. Without a usable value it waits 2 s.
 - The limit is 30 minutes, or `ttlMs` when that is shorter. The clock starts with the call and stops while a question is open. Then the app sends `tasks/cancel`.
-- Two failed looks in a row are accepted. The third ends the call. An unknown ID ends it at once.
+- After a failed look it waits twice as long. It gives up after at least three failed looks in a row over at least 30 s. An unknown ID ends the call at once.
 - Each question is shown once. When all open questions have an answer, the app sends them together, because a server does not have to accept a part of them. A question that the server takes back closes.
 - It does not use `subscriptions/listen`. The specification says that polling is enough.
 
@@ -258,9 +258,28 @@ No queue, no storage, no list of tasks from earlier sessions. The spec says that
 - A server can keep a task open. The limit and **Stop** end the call here. A server does not have to stop the work.
 - When the app itself is killed, no `tasks/cancel` goes out. The task then lives until its `ttlMs`.
 - After a reload of the page, the old session closes after about 150 s, and cancels its tasks then.
-- A task can be created after the 5 s in which the app waits for its ID. Nobody can stop that task.
-- Task IDs can work like a password. They are in the panel for the person, not in the export and not in what the model gets.
+- Nobody knows before the answer whether a call becomes a task. So Stop in the first second of a call, on a server with tasks, waits until that second is over. An ordinary tool can finish in that time, and the call then says so. A server that needs longer to make the task keeps it: nobody can stop that task.
+- Task IDs can work like a password. They are in the Task tab for the person. In status messages and error texts the app replaces them with "(ID)", so they do not reach the export or the model that way. A server can still write one into a result.
+- The client library reads a whole message on the loop that all sessions share. A server that sends very large states slows the app at each look. The same holds for each large message in v2.
+- An interval above 60 s is not kept: the app looks each 60 s.
 - Legacy tasks of protocol `2025-11-25` (SEP-1686) are not supported.
+
+### 6.5 What the review found
+
+A separate reviewer attacked commit `7152a4d` with its own hostile server, over stdio and HTTP. It reproduced 10 problems. It found no way to skip an approval. I checked each one and ran its scripts again after the fixes.
+
+| # | Finding | Result |
+|---|---|---|
+| 1 | On a server with tasks, Stop in the first 5 s of an ordinary tool did not cancel it at once. A tool that deletes something could still finish. | Fixed as far as possible: 1 s, and the call says when the tool had already finished. Test. See 6.4. |
+| 2 | Disconnect before the task ID was known left the task running. | Fixed, within the same second. Test. |
+| 3 | Error texts took the task ID to the model and into the export. | Fixed. Test. |
+| 4 | An outage of 2 s ended a long task. | Fixed. Longer pauses, and at least 30 s. Test. |
+| 5 | With a poll interval above 10 s, the app said "did not confirm" after one look. | Fixed. A last look at the end of the 10 s. Test. |
+| 6 | A task that the server does not know was cancelled and reported as perhaps still running. | Fixed. Test. |
+| 7 | A second Stop at the wrong moment made each later disconnect 3 s slower. | Fixed. Test. |
+| 8 | The export had the state of a chat call from before its Stop was confirmed. | Fixed. Test. |
+| 9 | `tasks/get` accepted an answer with `resultType: "task"`. | Fixed. Test. |
+| 10 | Very large states slow all sessions. | Partly. Too many questions end the task at the first look. Test. The rest is in the client library, see 6.4. |
 
 ## 7. MCP Apps: sandbox design and threat model
 

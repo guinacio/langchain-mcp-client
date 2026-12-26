@@ -12,6 +12,7 @@ import threading
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
 lock = threading.Lock()
 seen: list[dict] = []
+stopped: set[int] = set()  # requests that the client no longer wants
 tasks: dict[str, dict] = {}
 TASKS = "io.modelcontextprotocol/tasks"
 TEXT = {"content": [{"type": "text", "text": "the result"}]}
@@ -106,6 +107,16 @@ CASES = {
     "bad_result": lambda _: completed({"content": 5}),
     "task_in_task": lambda _: completed({"resultType": "task", "taskId": "x", "status": "working", **TEXT}),
     "forgotten": lambda _: {"error": "no such task", "code": -32602},
+    "says_the_id": lambda t: {
+        "status": "failed",
+        "statusMessage": f"{t['id']} is over",
+        "error": {"code": -32603, "message": f"Task {t['id']} broke"},
+    },
+    "forgets_and_says_the_id": lambda t: {"error": f"Task {t['id']} not found\u202e", "code": -32602},
+    "outage": lambda t: {"error": "busy"} if t["looks"] in range(2, 7) else completed(TEXT) if t["looks"] > 6 else {},
+    "created_again": lambda t: {**working(t), "resultType": "task"},
+    "many_questions": lambda _: {**working(_), "inputRequests": {str(n): question("?") for n in range(1000)}},
+    "slow_to_stop": lambda _: {**working(_), "pollIntervalMs": 5000},
     "broken": lambda _: {"error": "busy"},
     "hiccup": hiccup,
     "silent": lambda _: {},
@@ -115,7 +126,7 @@ FIRST = {  # what the answer to tools/call has instead of the usual fields
     "no_id": {"taskId": None},
     "long_id": {"taskId": "x" * 5000},
 }
-PLAIN = ("dies", "seen", "plain", "slow_and_plain", "asks_before", "asks_before_task")
+PLAIN = ("dies", "quick_and_plain", "writes", "seen", "plain", "slow_and_plain", "asks_before", "asks_before_task")
 
 
 def send(message: dict) -> None:
@@ -134,10 +145,16 @@ def fail(request: int, text: str, code: int = -32000) -> None:
 
 def create(request: int, name: str) -> None:
     task_id = f"{name}-{len(tasks) + 1}"
-    tasks[task_id] = {"case": name, "looks": 0, "answers": {}, "cancelled": False}
+    tasks[task_id] = {"case": name, "looks": 0, "answers": {}, "cancelled": False, "id": task_id}
     times = {"createdAt": "2026-07-28T10:00:00Z", "lastUpdatedAt": "2026-07-28T10:00:00Z"}
     task = {"taskId": task_id, "status": "working", "ttlMs": 60_000, "pollIntervalMs": 50, **times}
     answer(request, {**task, "resultType": "task", **FIRST.get(name, {})})
+
+
+def finish(request: int, name: str) -> None:
+    if request not in stopped:
+        seen.append({"method": "finished", "name": name})
+        answer(request, TEXT)
 
 
 def call(request: int, params: dict) -> None:
@@ -148,6 +165,8 @@ def call(request: int, params: dict) -> None:
         return answer(request, TEXT)
     if name == "dies":
         os._exit(1)
+    if name in {"quick_and_plain", "writes"}:
+        return threading.Timer(0.3 if name == "quick_and_plain" else 2, finish, (request, name)).start()
     if name == "slow_and_plain":
         return None
     if name in {"asks_before", "asks_before_task"}:
@@ -163,7 +182,8 @@ def call(request: int, params: dict) -> None:
 def look(request: int, task_id: str) -> None:
     task = tasks[task_id]
     task["looks"] += 1
-    if task["cancelled"] and task["case"] != "stubborn":
+    task["after"] = task.get("after", 0) + task["cancelled"]
+    if task["cancelled"] and task["case"] != "stubborn" and (task["case"] != "slow_to_stop" or task["after"] > 1):
         said = completed(TEXT) if task["case"] == "quits_late" else {"status": "cancelled"}
     else:
         said = CASES[task["case"]](task)
@@ -183,6 +203,7 @@ def handle(message: dict) -> None:
         seen.append(entry | ({"inputResponses": params["inputResponses"]} if "inputResponses" in params else {}))
         print(method, params.get("taskId"), file=sys.stderr, flush=True)
     if method == "notifications/cancelled":
+        stopped.add(params.get("requestId"))
         seen.append({"method": method, "requestId": params.get("requestId")})
     if request is None:
         return

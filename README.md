@@ -77,8 +77,9 @@ A server can run a slow tool as a task ([MCP Tasks](https://modelcontextprotocol
 - The call shows the status message of the server. The **Task** tab in its details shows the ID and each message about the task.
 - A task can ask you something on the way. The question looks like any other question of a server.
 - **Stop** asks the server to stop the task. The app then says whether the server did. A server does not have to stop.
+- On a server with tasks, **Stop** in the first second of a call takes effect at the end of that second. The app has to know first whether the call became a task. A quick tool can finish in that time. A task whose ID comes later than that cannot be stopped.
 - The app waits at most 30 minutes, or for as long as the server keeps the task when that is shorter. Time in which a question waits for you does not count. After that the app asks the server to stop the task.
-- When you disconnect a server, the app first asks it to stop its tasks. After a reload of the page this happens about three minutes later. If the app itself is ended, the server is not told.
+- When you disconnect a server, the app first asks it to stop the tasks that it started for you. After a reload of the page this happens about three minutes later. If the app itself is ended, the server is not told.
 - The app keeps no tasks. You cannot come back to a task after a reload.
 - A question before a tool runs comes before the task starts, as for every tool.
 
