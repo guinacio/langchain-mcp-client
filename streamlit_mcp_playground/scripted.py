@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 
 Script = Callable[[list[BaseMessage], list[str]], AIMessage | Exception]
@@ -22,6 +22,7 @@ QUESTIONS = (
     "Which of my loans are due this week? Renew the ones nobody is waiting for. I am member 1042.",
     "Renew loan 902.",
     "Build the report for 2025.",
+    "What does it cost to bring Invisible Cities back 4 days late? I am member 1042.",
 )
 
 
@@ -98,7 +99,9 @@ def demo_script(messages: list[BaseMessage], tools: list[str]) -> AIMessage:
 
     reply: AIMessage | None = None
     lower = question.lower()
-    if number := re.search(r"\brenew loan (\d+)", lower):
+    if (late := re.search(r"bring (.+?) back (\d+) days? late\D*(\d{4})", question)) and "read_skill" in tools:
+        reply = _late(messages, done, late[1], int(late[2]), int(late[3]), call)
+    elif number := re.search(r"\brenew loan (\d+)", lower):
         reply = _after(done, _renewed) if done else call("renew_loan", loan_id=int(number[1]))
     elif number := re.search(r"\bcancel hold (\d+)", lower):
         reply = _after(done, str) if done else call("cancel_hold", hold_id=int(number[1]))
@@ -179,3 +182,53 @@ def _loans(
     if done[1].status == "error":
         return _after(done, str)
     return AIMessage(f"Done. **{free[0]['title']}** is now due on {json.loads(done[1].text)['due']}.")
+
+
+def _late(
+    messages: list[BaseMessage], done: list[ToolMessage], title: str, days: int, member: int, call: Callable[..., Any]
+) -> AIMessage | None:
+    """Use the skill late-return of a server: load it, look up the loan, read the fee table, work out the fee."""
+    skill = _offered_skill(messages, "late-return")
+    if skill is None:
+        return None
+    where = {"server": skill["server"], "uri": skill["uri"]}
+    if not done:
+        return use("read_skill", where, f"call-{len(messages)}", "The library desk has a skill for this.")
+    if done[0].status == "error":
+        return AIMessage(f"I did not load the skill, so I cannot work out the fee. {done[0].text}")
+    if len(done) == 1:
+        return call("list_loans", member_id=member)
+    if done[1].status == "error":
+        return _after(done[:2], str)
+    loans = json.loads(done[1].text)["loans"]
+    loan = next((loan for loan in loans if loan["title"].lower() == title.lower()), None)
+    if loan is None:
+        return AIMessage(f"Member {member} has no loan of {title}.")
+    if len(done) == 2:
+        file = {"server": skill["server"], "skill": skill["uri"], "path": "references/fees.md"}
+        return use("read_skill_file", file, f"call-{len(messages)}")
+    if done[2].status == "error":
+        return _after(done, str)
+    rows = re.findall(r"^\|([^|]+)\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|", done[2].text, re.MULTILINE)
+    row = next((r for r in rows if ("holds" in r[0].lower()) == bool(loan["holds"])), None)
+    if row is None:
+        return AIMessage("The fee table of the skill is not in the form that I know.")
+    each, limit = float(row[1]), float(row[2])
+    fee = min(days * each, limit)
+    why = f"{loan['holds']} people wait for it, so each day costs {each:.2f}" if loan["holds"] else f"{each:.2f} a day"
+    said = f"**{fee:.2f}**. **{loan['title']}** is due on {loan['due']}. {days} days late: {why}, at most {limit:.2f}."
+    if not loan["holds"]:
+        said += " A renewal before the due date costs nothing."
+    return AIMessage(f"{said}\n\nI used the skill late-return of the server {skill['server']}.")
+
+
+def _offered_skill(messages: list[BaseMessage], name: str) -> dict[str, str] | None:
+    """The app lists the skills in the system message, one JSON object on each line."""
+    for message in messages:
+        if isinstance(message, SystemMessage):
+            for line in message.text.splitlines():
+                if line.startswith("{"):
+                    found = json.loads(line)
+                    if found.get("name") == name:
+                        return found
+    return None

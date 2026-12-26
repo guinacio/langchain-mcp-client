@@ -350,9 +350,9 @@
 .mcp .end > * { margin-bottom: 16px; }
 
 /* No room for them beside the page switch: they go below the last turn */
-@media (max-width: 1300px) { :root:has(.st-key-panel) .st-key-chat-actions { position: static; } }
-@media (max-width: 1040px) { .st-key-chat-actions { position: static; } }
-@media (min-width: 1201px) and (max-width: 1300px) { :root:has(.st-key-panel) .st-key-chat-actions { padding-right: calc(var(--panel) + 2 * var(--gap) - var(--side-pad)); } }
+@media (max-width: 1400px) { :root:has(.st-key-panel) .st-key-chat-actions { position: static; } }
+@media (max-width: 1140px) { .st-key-chat-actions { position: static; } }
+@media (min-width: 1201px) and (max-width: 1400px) { :root:has(.st-key-panel) .st-key-chat-actions { padding-right: calc(var(--panel) + 2 * var(--gap) - var(--side-pad)); } }
 
 /* The fields and buttons of a question are below its head, and they must be on the screen too */
 :root:has(.mcp) [class*="st-key-asked-"] .mcp .head { scroll-margin-bottom: min(45vh, 360px); }
@@ -362,3 +362,12 @@
   .mcp .list .k { font-size: 0; gap: 0; }
   .mcp .out .ok { white-space: nowrap; }
 }
+.mcp .told { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13.5px; }
+.mcp .told svg { width: 16px; height: 16px; }
+.mcp .decide > .quiet { margin-bottom: 12px; }
+.mcp .files { margin-top: 10px; }
+.mcp .files .quiet, .mcp .list section > .quiet { padding: 6px 8px 2px; font-size: 13.5px; }
+.mcp .out.skill { padding: 4px 16px; box-shadow: none; background: var(--well); margin-top: 12px; }
+.mcp .out.skill .fields > div { display: grid; grid-template-columns: 132px 1fr; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.mcp .out.skill .fields > div:first-child { border: 0; }
+.mcp .out.skill .fields dd { white-space: pre-line; }

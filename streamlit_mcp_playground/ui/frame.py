@@ -12,7 +12,7 @@ from ..workspaces import Workspace
 from .session import POLICIES, open_setup, state, view, workspace
 from .view import button, h, icon
 
-PAGES = ("chat", "tools", "resources", "prompts")
+PAGES = ("chat", "tools", "resources", "prompts", "skills")
 HEARTBEAT = 30.0
 LOOK = 0.4
 
@@ -93,6 +93,7 @@ def nav(here: str) -> None:
         "tools": sum(len(v.tools) for v in ready),
         "resources": sum(len(v.resources) for v in ready),
         "prompts": sum(len(v.prompts) for v in ready),
+        "skills": sum(len(v.skills) for v in ready),
     }
     waits = {_page_of(a.call_id) for a in space.asks() if a.call_id}
     tabs = tuple(

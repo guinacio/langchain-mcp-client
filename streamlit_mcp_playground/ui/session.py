@@ -9,7 +9,7 @@ from typing import Any
 
 import streamlit as st
 
-from .. import render
+from .. import render, skills
 from ..security import Refused, Rules
 from ..types import Answer, HttpServer, ModelChoice, Policy, Server, ToolInfo
 from ..workspaces import Runtime, Workspace, browser_example
@@ -29,6 +29,8 @@ DEFAULTS: dict[str, Any] = {
     "tool": None,  # (server, name)
     "resource": None,
     "prompt": None,
+    "skill": None,  # (server, address)
+    "skill_file": None,  # the path of the file that is shown
     "last": {},  # the last call or read for each (server, name)
     "attached": None,
     "goto": None,
@@ -139,6 +141,24 @@ def _prompt(server: str, name: str) -> None:
     state.prompt = (server, name)
 
 
+def _skill(server: str, uri: str) -> None:
+    state.skill, state.skill_file = (server, uri), None
+
+
+def _skill_file(server: str, uri: str, path: str) -> None:
+    """Read one file of a skill for the person."""
+    state.skill, state.skill_file = (server, uri), path
+    info = workspace().skill(server, uri)
+    fetch = refused(lambda: workspace().read_skill_file(server, uri, path))
+    # The read is for this file of this entry. When the server changes the skill, the page does not show it any more.
+    state.last["skill", server, uri] = (fetch, path, skills.key(info) if info else "")
+
+
+def _see_skill(server: str, uri: str) -> None:
+    _skill(server, uri)
+    state.goto = "skills"
+
+
 def _use(call_id: str) -> None:
     if call := workspace().call(call_id):
         state.attached, state.goto, state.open = render.attach_call(call), "chat", None
@@ -227,6 +247,9 @@ ACTIONS: dict[str, Callable[..., None]] = {
     "tool": _tool,
     "resource": _resource,
     "prompt": _prompt,
+    "skill": _skill,
+    "skill_file": _skill_file,
+    "see_skill": _see_skill,
     "use": _use,
     "use_fetch": _use_fetch,
     "send": _send,

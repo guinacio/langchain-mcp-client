@@ -1,4 +1,4 @@
-"""The shared types. No logic. See docs/v2/plan.md, section 7.2."""
+"""The shared types. No logic. See docs/v2/plan.md, section 7.2, and docs/v3/plan.md."""
 
 from __future__ import annotations
 
@@ -69,6 +69,27 @@ class PromptInfo:
 
 
 @dataclass(frozen=True)
+class SkillFile:
+    uri: str
+    path: str  # inside the folder of the skill, such as references/fees.md
+    size: int  # in bytes, as the server lists it
+    digest: str  # "sha256:" and 64 hex digits, as the server lists it
+
+
+@dataclass(frozen=True)
+class SkillInfo:
+    """One skill as a server lists it (SEP-2640). The server and the address together say which skill it is."""
+
+    uri: str  # of its SKILL.md
+    name: str
+    description: str
+    frontmatter: dict[str, Any]  # all fields of SKILL.md, as the server lists them
+    files: tuple[SkillFile, ...] = ()  # every file, SKILL.md too
+    dynamic: bool = False  # the server makes the files on demand, so there is nothing to check them against
+    listed: bool = True  # False when it was found by its address only
+
+
+@dataclass(frozen=True)
 class ServerView:
     """A copy that pages may read."""
 
@@ -79,6 +100,9 @@ class ServerView:
     tools: tuple[ToolInfo, ...] = ()
     resources: tuple[ResourceInfo, ...] = ()
     prompts: tuple[PromptInfo, ...] = ()
+    has_skills: bool = False  # the server says that it serves skills. The list can still be empty.
+    skills: tuple[SkillInfo, ...] = ()
+    skills_note: str = ""  # what was left out of the list of skills, and why
     log: str = ""  # the end of what a stdio server wrote to stderr
     example: bool = False
     hue: int = 0  # which color and icon the server has
@@ -118,6 +142,7 @@ class ToolCall:
     error: str | None = None
     progress: str | None = None
     asked: bool = False  # a person allowed or declined it
+    host: bool = False  # a tool of this app, not of the server. It reads a skill from the server.
 
 
 @dataclass(frozen=True)
@@ -147,7 +172,8 @@ class ModelStep:
 @dataclass(frozen=True)
 class Ask:
     id: str
-    kind: Literal["approval", "form", "url", "sign_in"]  # a server can cause "form" and "url", only the app "sign_in"
+    # A server can cause "form" and "url". Only the app makes "sign_in" and "skill".
+    kind: Literal["approval", "form", "url", "sign_in", "skill"]
     server: str
     call_id: str | None
     message: str
@@ -155,6 +181,7 @@ class Ask:
     url: str | None = None
     arguments: dict[str, Any] | None = None  # for an approval
     tool: ToolInfo | None = None  # for an approval
+    skill: SkillInfo | None = None  # for "skill": the model wants to load it
 
 
 @dataclass(frozen=True)

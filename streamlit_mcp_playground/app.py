@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .pages import chat, prompts, resources, tools
+from .pages import chat, prompts, resources, skills, tools
 from .ui import dialogs, frame
 from .ui.session import start, state
 from .ui.view import ASSETS, style
@@ -17,7 +17,13 @@ def main() -> None:
     style()
     space = start()
     drawn = space.version
-    functions = {"chat": chat.page, "tools": tools.page, "resources": resources.page, "prompts": prompts.page}
+    functions = {
+        "chat": chat.page,
+        "tools": tools.page,
+        "resources": resources.page,
+        "prompts": prompts.page,
+        "skills": skills.page,
+    }
     pages = {
         name: st.Page(
             function, title=name.capitalize(), url_path="start" if name == "chat" else name, default=name == "chat"

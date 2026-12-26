@@ -15,6 +15,7 @@ from playwright.sync_api import Browser, Page, sync_playwright
 HERE = Path(__file__).parent
 ROOT = HERE.parent.parent
 APP, SERVER = 8630, 8631
+LATE = "What does it cost to bring Invisible Cities back 4 days late? I am member 1042."
 LOANS = "Which of my loans are due this week? Renew the ones nobody is waiting for. I am member 1042."
 
 
@@ -91,6 +92,24 @@ def main() -> None:
             page.click(".st-key-run-tool button")
             page.wait_for_selector(".out table")
             save(page, "tools")
+            page = open_app(browser)
+            page.click("text=Start example")
+            page.wait_for_selector("text=library connected")
+            page.click(".top >> text=Skills")
+            page.click(".files button >> nth=0")
+            page.wait_for_selector(".out pre")
+            save(page, "skills")
+            page.click(".top >> text=Chat")
+            page.fill("[data-testid=stChatInputTextArea]", LATE)
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".decide")
+            save(page, "skill-ask")
+            page.click("text=Allow in this chat")
+            page.wait_for_selector("text=I used the skill")
+            page.wait_for_selector(".stop", state="detached")
+            page.click(".step.call >> nth=0")
+            page.wait_for_selector(".st-key-panel")
+            save(page, "skill-chat")
             page = open_app(browser, color_scheme="dark")
             chat(page)
             page.click(".turn >> nth=1 >> .step.call >> nth=0")

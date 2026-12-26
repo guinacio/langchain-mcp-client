@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import render
+from .. import render, render_skills
 from ..scripted import QUESTIONS
 from ..types import ServerView, TurnView
 from ..ui import parts
@@ -27,6 +27,8 @@ def page() -> None:
             _connected(servers)
         for number, turn in enumerate(turns):
             _turn(number, turn, {v.server.name: v for v in servers}, last=number == len(turns) - 1)
+        if not space.answering:
+            view(render_skills.offered(len(space.offered_skills())), "skills-told")
     if turns:
         _actions()
     # A key that changes with the panel would make a new, empty message box. The style looks for the panel instead.
