@@ -298,7 +298,8 @@ def test_the_demo_knows_its_questions(space, question):
 
     def step():
         for ask in space.asks():
-            space.answer(Answer(ask.id, "accept", {"weeks": 1} if ask.kind == "form" else None))
+            fields = ask.schema["properties"] if ask.kind == "form" else {}
+            space.answer(Answer(ask.id, "accept", {"weeks": 1} if "weeks" in fields else {"move": True}))
         return not space.answering
 
     until(step)

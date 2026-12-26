@@ -11,7 +11,15 @@ from ..ui import parts
 from ..ui.session import ask, state, view, workspace
 from ..ui.view import Node, button, h, icon
 
-EXAMPLE_TOOLS = ("search_books", "list_loans", "renew_loan", "cancel_hold", "cover_image", "yearly_report")
+EXAMPLE_TOOLS = (
+    "search_books",
+    "list_loans",
+    "renew_loan",
+    "cancel_hold",
+    "cover_image",
+    "yearly_report",
+    "check_shelves",
+)
 
 
 def page() -> None:

@@ -125,7 +125,7 @@ def _close() -> None:
 
 
 def _tab(name: str) -> None:
-    state.tab = "response" if name == "response" else "request"
+    state.tab = name if name in {"request", "response", "task"} else "request"
 
 
 def _tool(server: str, name: str) -> None:

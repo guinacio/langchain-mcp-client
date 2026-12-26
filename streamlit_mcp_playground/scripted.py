@@ -22,6 +22,7 @@ QUESTIONS = (
     "Which of my loans are due this week? Renew the ones nobody is waiting for. I am member 1042.",
     "Renew loan 902.",
     "Build the report for 2025.",
+    "Check the shelves.",
     "What does it cost to bring Invisible Cities back 4 days late? I am member 1042.",
 )
 
@@ -109,6 +110,8 @@ def demo_script(messages: list[BaseMessage], tools: list[str]) -> AIMessage:
         reply = _loans(done, int(number[1]), "renew" in lower, call)
     elif year := re.search(r"report\D*(\d{4})", lower):
         reply = _after(done, str) if done else call("yearly_report", year=int(year[1]))
+    elif "check the shelves" in lower:
+        reply = _after(done, _checked) if done else call("check_shelves")
     elif subject := re.search(r"recommend one (fiction|science|history|travel) book", lower):
         reply = _after(done, _pick) if done else call("search_books", query="the in", subject=subject[1], on_shelf=True)
     elif title := re.search(r"is (.+?) on the shelf", question, re.IGNORECASE):
@@ -134,6 +137,13 @@ def _after(done: list[ToolMessage], say: Callable[[str], str]) -> AIMessage:
 def _renewed(text: str) -> str:
     result = json.loads(text)
     return f"Done. Loan {result['loan_id']} is now due on {result['due']}."
+
+
+def _checked(text: str) -> str:
+    result = json.loads(text)
+    moved = " and ".join(f"**{title}**" for title in result["moved"])
+    said = f"I moved {moved} to its own shelf." if moved else "I moved nothing."
+    return f"I checked {result['shelves']} shelves with {result['books']} books. {said}"
 
 
 def _pick(text: str) -> str:

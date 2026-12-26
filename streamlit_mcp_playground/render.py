@@ -22,6 +22,7 @@ from .types import (
     ResourceInfo,
     ServerView,
     StdioServer,
+    TaskInfo,
     ToolCall,
     ToolInfo,
     ToolKind,
@@ -50,6 +51,7 @@ CONNECTION = {
     "failed": "Failed",
     "closed": "Not connected",
 }
+TASKS_SINCE = "2026-07-28"  # the first protocol version with tasks
 ICONS = ("library", "docs", "tickets", "notes", "server", "box")
 MAX_TEXT = 20_000  # characters of one text on the page. The download has all of it.
 MAX_ROWS, MAX_COLUMNS = 50, 12
@@ -261,6 +263,8 @@ def result(call: ToolCall) -> Node:
         parts.append(block(item))
     if not parts:
         parts.append(h("p", {"class": "quiet"}, "No result." if call.status != "done" else "The result is empty."))
+    if call.task and call.task.note:
+        parts.append(h("p", {"class": "quiet"}, call.task.note))
     return h("div", {"class": "result"}, tuple(parts))
 
 
@@ -298,6 +302,13 @@ def request(call: ToolCall) -> dict[str, Any]:
     if call.host:  # no tools/call went to the server. The app read the files of the skill with resources/read.
         return {"tool of this app": call.tool, "arguments": call.arguments}
     return {"method": "tools/call", "params": {"name": call.tool, "arguments": call.arguments}}
+
+
+def about_task(task: TaskInfo) -> dict[str, Any]:
+    """The task as the server describes it, and the messages about it. Equal answers in a row are one line."""
+    said = [f"{s.method}: {s.answer}" + (f" ({s.times} times)" if s.times > 1 else "") for s in task.steps]
+    shown = {"taskId": visible(task.id, lines=False), "status": task.status, "statusMessage": task.message}
+    return {k: v for k, v in shown.items() if v} | {"messages": said}
 
 
 def response(call: ToolCall, full: bool = False) -> dict[str, Any]:
@@ -516,6 +527,11 @@ def facts(values: dict[str, str], status: str) -> Node:
 
 
 def why(call: ToolCall, kind_label: str) -> str:
+    ran = _why(call, kind_label)
+    return f"{ran}. The server runs it as a task" if call.task and call.status == "running" else ran
+
+
+def _why(call: ToolCall, kind_label: str) -> str:
     if call.caller == "person":
         return "You ran it from Tools"
     if call.host:
@@ -537,6 +553,8 @@ def why(call: ToolCall, kind_label: str) -> str:
 def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool = False) -> Node:
     status = "waiting" if asking else call.status
     label = KIND[call.kind][0]
+    if tab == "task" and call.task is None:
+        tab = "request"
 
     def tab_button(name: str, title: str) -> Node:
         return button("", ["tab", name], title, role="tab", **{"aria-selected": str(tab == name).lower()})
@@ -578,12 +596,23 @@ def call_panel(call: ToolCall, view: ServerView | None, tab: str, asking: bool =
             {"class": "seg", "role": "tablist"},
             tab_button("request", "Request"),
             tab_button("response", "Response"),
+            tab_button("task", "Task") if call.task else None,
         ),
-        code(request(call) if tab == "request" else response(call)),
+        code(
+            about_task(call.task) if tab == "task" and call.task else (request if tab == "request" else response)(call)
+        ),
         button("btn primary", ["use", call.id], icon("use"), "Use in chat")
         if call.caller == "person" and call.status == "done"
         else None,
     )
+
+
+def _tasks(view: ServerView) -> str:
+    """Whether a tool can run as a task on this connection."""
+    if view.has_tasks:
+        return "Yes"
+    old = view.protocol is not None and view.protocol < TASKS_SINCE
+    return f"No, they need protocol {TASKS_SINCE}" if old else "No"
 
 
 def server_panel(view: ServerView, sign_in: Ask | None = None) -> Node:
@@ -631,7 +660,14 @@ def server_panel(view: ServerView, sign_in: Ask | None = None) -> Node:
         h("h3", {}, "Settings"),
         fields(about),
         h("h3", {}, "Offers"),
-        fields({"Tools": len(view.tools), "Resources": len(view.resources), "Prompts": len(view.prompts)}),
+        fields(
+            {
+                "Tools": len(view.tools),
+                "Resources": len(view.resources),
+                "Prompts": len(view.prompts),
+                "Tasks": _tasks(view),
+            }
+        ),
         (h("h3", {}, "Log"), h("pre", {"class": "code"}, clip(view.log, 4000))) if view.log else None,
         h(
             "footer",
@@ -705,7 +741,8 @@ def outcome(call: ToolCall, asking: bool = False) -> Node:
             note = h("span", {"class": "ok"}, icon("check"), time)
         title = summary(call)
     else:
-        title = "Waiting for your answer" if asking else STATUS[call.status]
+        running = "Running as a task" if call.task else STATUS["running"]
+        title = "Waiting for your answer" if asking else running if call.status == "running" else STATUS[call.status]
         note = h("span", {"class": "ok still"}, call.progress or time)
     use = button("btn soft", ["use", call.id], icon("use"), "Use in chat") if call.status == "done" else None
     stop = button("btn", ["cancel", call.id], "Stop") if call.status == "running" else None

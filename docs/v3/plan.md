@@ -1,6 +1,6 @@
 # v3 plan: Skills, Tasks and MCP Apps
 
-Status: plan. Section 5 (Skills) is built on the branch `feature/mcp-skills`. Tasks and MCP Apps have no code yet.
+Status: Section 5 (Skills) is built and merged. Section 6 (Tasks) is built on the branch `feature/mcp-tasks`. MCP Apps has no code yet.
 Everything here was checked on 2026-12-25 unless a line says otherwise.
 v2 means `main` at commit `892d5c1`.
 
@@ -81,10 +81,10 @@ Versions in `uv.lock`: fastmcp 4.2.11, mcp 2.4.1, langchain 1.7.1, langgraph 1.3
 | | |
 |---|---|
 | The library does | **Ran** by the helper, in a separate environment: the package `fastmcp-tasks` 4.2.11 (the extra `fastmcp[tasks]`) runs a tool as a task on a server, in memory and over stdio, without a Redis server. Its client polls `tasks/get` inside a normal `call_tool`. |
-| The library does not | **Read**: core `fastmcp` and `mcp` have no task code. **Ran**: the client of `fastmcp-tasks` shows no progress, polls faster than `pollIntervalMs`, and does not send `tasks/cancel` when a call is stopped. After `import fastmcp_tasks`, every client in the process declares the extension. |
-| We write | Our own small client: declare the extension, see the task in the answer, poll, send input, cancel. A task demo in the example server. |
+| The library does not | **Read**, corrected on 2026-12-26: core `fastmcp` and `mcp` have no loop that follows a task, but `mcp` 2.4.1 has a place for one. A `ClientExtension` with a `ResultClaim` gets the answer of `tools/call` whose `resultType` is `task`. **Ran**: the client of `fastmcp-tasks` shows no progress, and does not send `tasks/cancel` when a call is stopped. It starts at 20 ms between two looks and doubles that up to `pollIntervalMs`, so only its first looks are too fast. After `import fastmcp_tasks`, every client in the process declares the extension, except a client that brings its own extension with the same identifier. |
+| We write | Our own small extension for the client, and the loop: poll, send input, cancel. A task demo in the example server. |
 | Experimental | The extension is Beta. Tasks exist only on a `2026-07-28` connection. |
-| Pins | `fastmcp[tasks]` would add 11 packages (pydocket, a Redis client and others). It is needed only for the example server. The other way is a small task demo written by hand. This is a decision for the owner, see section 9. |
+| Pins | `fastmcp[tasks]` 4.2.11, chosen by the owner. It is needed only for the example server. **Ran**: it adds 11 packages and about 10 MB: annotated-doc, burner-redis (compiled, 4 MB, an in-memory Redis), cloudpickle, cronsim, fastmcp-tasks, prometheus-client, pydocket, python-json-logger, redis, shellingham and typer. No Redis server is needed. |
 
 ### 4.3 MCP Apps
 
@@ -209,49 +209,58 @@ One point of the spec is open. It asks a host to keep an approval before "code-e
 
 ## 6. Tasks
 
-Not built in this pull request. This is the design to review.
+Built on the branch `feature/mcp-tasks`. This section says what the code does.
 
 ### 6.1 What the person sees
 
-- A tool call that the server runs as a task stays open and shows the status of the task and its message.
-- "Stop" on such a call sends `tasks/cancel`. Today it only stops waiting.
-- When the task needs input, the same question cards appear as for an elicitation today.
-- The task ID and each `tasks/get` are in the Protocol tab of the call.
-- It works for a call by the person and for a call by the model.
+- A tool call that the server runs as a task stays open. It shows "Running as a task" and the status message of the server.
+- The panel of the call has a third tab, **Task**, with the task ID and each message about the task. Equal answers in a row are one line.
+- When the task needs input, the same question cards appear as for an elicitation outside of a task.
+- **Stop** ends the call at once and sends `tasks/cancel`. Then the app looks for up to 10 s what the server did, and says so: stopped, ended before it could be stopped, or not confirmed.
+- It works for a call by the person and for a call by the model. The model gets the result of the tool, and nothing about the task.
+- The panel of a server says whether it runs tasks. On an older connection it says that tasks need protocol `2026-07-28`.
 
-### 6.2 What does not fit, and the refactor
+### 6.2 How it is built
 
-This feature does not fit `Connection.call` as it is. The owner asked to hear this before code.
+`Connection.call` did not fit, because one call was one awaited request with a limit of 300 s. The refactor came first, as its own commit without a change in behaviour: `calls.py` holds the state of a call and what its answer means, and `Connection.call` first sends the call and then looks at its answer.
 
-| Today | Problem |
+| Part | What it does |
 |---|---|
-| One call is one awaited request, with a limit of 300 s. | A task is made to run longer. The answer to `tools/call` comes at once, the result comes later from `tasks/get`. |
-| "Stop" cancels the local wait. | The server must get `tasks/cancel`, and the call must show what the server then says. |
-| `CallStatus` has `running` and `waiting`. | A task also has `input_required`, and `working` with a message. |
-| A workspace closes 150 s after the page is gone. | The tasks of that session then have nobody who waits. |
-| Nothing is stored. | A task cannot be found again after a restart. |
+| `tasks.py` (new) | The extension that the client declares, the check of each state, the loop, the questions, the cancel. No Streamlit. |
+| `Connection.call` | Sends `tools/call`. A plain result ends the call, as before. A task is followed until it ends. |
+| `Connection._late` | Stop can come before the task ID. The app then waits until 5 s after the request for the ID, and cancels the task. An ordinary call that is older than that is cancelled at once, as before. On a server without tasks nothing changed. |
+| `Connection._settle` | On **Disconnect**, and when a session closes, the tasks are cancelled before the client closes. It takes at most 3 s. |
+| `ToolCall.task` | ID, status, message, the log for the Task tab, and what came of Stop. `CallStatus` stays. |
 
-Proposed refactor, small:
+Two things differ from the first plan:
 
-1. `tasks.py` (new, no Streamlit): see a task in an answer, the poll loop that keeps to `pollIntervalMs`, input, cancel.
-2. `Connection.call` is split in two steps: send the call, then follow the answer. A plain result ends at once, as today. A task is followed by `tasks.py`.
-3. `ToolCall` gets `task_id` and `task_status`. `CallStatus` stays. A working task is `running`, a task that needs input is `waiting`.
-4. The limit of a task is its `ttlMs`, with an upper limit of the app. The clock stops while a question is open, as today.
-5. When a workspace closes, each open task gets `tasks/cancel`. Tasks do not outlive the session. The README says so.
+- A task that needs input stays `running`, not `waiting`. In this app `waiting` means that the call was not sent yet. The page shows "Waiting for your answer" from the open question, as for every elicitation.
+- `ToolCall` has one field `task` in place of `task_id` and `task_status`.
 
-No queue, no storage, no list of tasks from earlier sessions. The spec has no `tasks/list`.
+What the loop does:
+
+- It waits `pollIntervalMs` between two looks, but at least 0.5 s and at most 60 s. Without a usable value it waits 2 s.
+- The limit is 30 minutes, or `ttlMs` when that is shorter. The clock starts with the call and stops while a question is open. Then the app sends `tasks/cancel`.
+- Two failed looks in a row are accepted. The third ends the call. An unknown ID ends it at once.
+- Each question is shown once. When all open questions have an answer, the app sends them together, because a server does not have to accept a part of them. A question that the server takes back closes.
+- It does not use `subscriptions/listen`. The specification says that polling is enough.
+
+No queue, no storage, no list of tasks from earlier sessions. The spec says that a client SHOULD keep task IDs in durable storage. This app does not, on purpose: its sessions end with the page.
 
 ### 6.3 Example and tests
 
-- The example server gets one slow tool that runs as a task and asks one question on the way. The scripted model gets one question for it.
-- Tests: a task that ends, fails, is cancelled, needs input, never ends, sends a wrong ID, and a server that sends a task to a client that did not ask.
+- The example server has `check_shelves`, made with `fastmcp[tasks]`. It takes 8 s, sends a message for each shelf and asks one question on the way. The scripted model knows "Check the shelves."
+- `tests/servers/tasks.py` is a server that speaks JSON-RPC by hand and does each thing wrong that we could think of. `tests/test_tasks.py` uses it: each way to end, questions, Stop at each moment, two calls at once, disconnect, the end of a session, wrong IDs, wild times, long messages, and a task from a server that did not declare the extension.
+- The app itself never imports `fastmcp_tasks`. A test checks this. Another test imports it on purpose and checks that the extension of the app stays in charge.
 
-### 6.4 Risks
+### 6.4 Risks and what is left out
 
-- A server keeps a task open for ever: the upper limit, and "Stop".
-- A hostile poll interval (0 or very large): clamp it.
-- Status messages are server text: shown as text, cut.
-- Legacy connections have no tasks. The page says that the feature needs a `2026-07-28` connection.
+- A server can keep a task open. The limit and **Stop** end the call here. A server does not have to stop the work.
+- When the app itself is killed, no `tasks/cancel` goes out. The task then lives until its `ttlMs`.
+- After a reload of the page, the old session closes after about 150 s, and cancels its tasks then.
+- A task can be created after the 5 s in which the app waits for its ID. Nobody can stop that task.
+- Task IDs can work like a password. They are in the panel for the person, not in the export and not in what the model gets.
+- Legacy tasks of protocol `2025-11-25` (SEP-1686) are not supported.
 
 ## 7. MCP Apps: sandbox design and threat model
 
@@ -388,8 +397,8 @@ Each pull request: ruff and all tests green, new tests for hostile input, a run 
 | 1 | Skills: is the switch "The model may use it" on at the start? | On. The names and descriptions reach the model like tool descriptions do. The text of a skill still needs a click. |
 | 2 | Skills: ask before a skill is loaded also with "Never ask"? | Yes. That setting is about tools. |
 | 3 | Skills: support only `2026-07-28` connections? | Yes, as the normative text says. |
-| 4 | Tasks: add `fastmcp[tasks]` (11 packages) for the example server, or write a small task demo by hand? | By hand if the size of the install matters. Else the extra, because it is the real server side. |
-| 5 | Tasks: the upper time limit of a task. | 30 minutes, and the task's own `ttlMs` when it is shorter. |
+| 4 | Tasks: add `fastmcp[tasks]` (11 packages) for the example server, or write a small task demo by hand? | Decided by the owner: the extra, because it is the real server side. |
+| 5 | Tasks: the upper time limit of a task. | Decided by the owner: 30 minutes, and the task's own `ttlMs` when it is shorter. |
 | 6 | MCP Apps: accept that there are no apps without a second origin, and none on a host where we cannot open one? | Yes. The other choice is not safe. |
 | 7 | MCP Apps: the inner frame has no `allow-same-origin`, so apps that need storage do not work. | Accept. |
 | 8 | MCP Apps: one click before a view starts. | Yes. |

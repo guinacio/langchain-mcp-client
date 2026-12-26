@@ -103,6 +103,7 @@ class ServerView:
     has_skills: bool = False  # the server says that it serves skills. The list can still be empty.
     skills: tuple[SkillInfo, ...] = ()
     skills_note: str = ""  # what was left out of the list of skills, and why
+    has_tasks: bool = False  # the server says that it can run a tool as a task
     log: str = ""  # the end of what a stdio server wrote to stderr
     example: bool = False
     hue: int = 0  # which color and icon the server has
@@ -118,6 +119,26 @@ class ContentBlock:
     data: bytes = b""
     mime: str | None = None
     uri: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskStep:
+    """One message about a task, and what the server said."""
+
+    method: str
+    answer: str
+    times: int = 1  # the same answer in a row
+
+
+@dataclass(frozen=True)
+class TaskInfo:
+    """What is known about a call that the server runs as a task (SEP-2663)."""
+
+    id: str
+    status: str  # as the server says it: working, input_required, completed, failed or cancelled
+    message: str = ""
+    steps: tuple[TaskStep, ...] = ()
+    note: str = ""  # what came of asking the server to stop it. This app wrote it.
 
 
 CallStatus = Literal["waiting", "running", "done", "error", "declined", "cancelled"]
@@ -143,6 +164,7 @@ class ToolCall:
     progress: str | None = None
     asked: bool = False  # a person allowed or declined it
     host: bool = False  # a tool of this app, not of the server. It reads a skill from the server.
+    task: TaskInfo | None = None  # None when the server answered with the result itself
 
 
 @dataclass(frozen=True)

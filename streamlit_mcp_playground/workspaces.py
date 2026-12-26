@@ -43,6 +43,7 @@ from .types import (
     ServerView,
     SkillInfo,
     StdioServer,
+    TaskInfo,
     ToolCall,
     ToolCallChanged,
     TurnView,
@@ -135,6 +136,7 @@ class Workspace:
             or any(v.status == "connecting" for v in self.servers())
             or any(c.status in {"running", "waiting"} for c in list(self._calls.values()))
             or any(f.status == "running" for f in list(self._fetches.values()))
+            or any(c.leaving for c in list(self._connections.values()))
             or bool(self.asks())
         )
 
@@ -531,6 +533,8 @@ def _plain(value: Any) -> Any:
         return {k: v for k, v in shown.items() if v}
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, TaskInfo):
+        value = replace(value, id="(hidden)")  # who knows the ID of a task can ask some servers for its result
     if hasattr(value, "__dataclass_fields__"):
         return {name: getattr(value, name) for name in value.__dataclass_fields__}
     return str(value)

@@ -3,6 +3,7 @@
 Extension identifier: `io.modelcontextprotocol/tasks`. Defined by SEP-2663.
 These notes list what a host or client must do, and what it may rely on from a server.
 Every line comes from a page that was fetched on 2026-12-25. Nothing is from memory.
+S3, S4 and the draft were fetched again on 2026-12-26 and compared with these notes.
 
 ## 1. Sources
 
@@ -25,7 +26,7 @@ All fetched on 2026-12-25.
 Not fetched:
 
 - The file list of the `ext-tasks` repository. `github.com` and `api.github.com` answered 403 for this repository. I found S3 and S4 by trying paths on `raw.githubusercontent.com`. Other files may exist that I did not see.
-- `specification/draft/tasks.md` in the same repository was fetched. It differs from S3 in one link only.
+- `specification/draft/tasks.md` in the same repository was fetched. It differs from S3 in two lines, both links to the MRTR page.
 - The reference implementation that the SEP names (mcpkit, Go) was not read.
 
 ## 2. Status
@@ -209,7 +210,7 @@ The answer goes in `tasks/update`. Each value is the result that the request wou
 - Client SHOULD keep observing the task after `tasks/update`.
 - Server MUST keep each key unique for the life of the task, and MUST NOT reuse a key.
 - Server SHOULD ignore answers for unknown or already answered keys.
-- Server MAY accept a subset of the answers. The task then stays `input_required`.
+- Server MAY accept a subset of the answers. The task then stays `input_required`. It is a MAY, so a client that sends all answers together is on the safe side.
 - The acknowledgement is eventually consistent. The status MAY still be `input_required` right after the ack.
 - S6: a server MUST NOT send an input request that the client did not declare support for. Example: no `elicitation/create` without the `elicitation` capability.
 - Sampling and Roots are deprecated in core spec `2026-07-28` (deprecated-features page of the same spec).

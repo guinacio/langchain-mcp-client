@@ -31,6 +31,8 @@ class Running:
     turn_clock: Clock | None = None
     asks: set[str] = field(default_factory=set)  # questions that close together with the call
     update: Update = lambda _: None  # gets every state of the call
+    sent: float | None = None  # when the last request `tools/call` went out. None while a question is open.
+    over: bool = False  # nobody waits for the result any more
 
     def change(self, **changes: Any) -> None:
         self.call = replace(self.call, **changes)
