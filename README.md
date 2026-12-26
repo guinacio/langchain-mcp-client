@@ -5,6 +5,7 @@ An app to try out servers that use the [Model Context Protocol](https://modelcon
 - Connect to a server: a command on your computer (stdio) or an address (Streamable HTTP).
 - Run its tools by hand, read its resources, fill in its prompts.
 - Let a model use the tools, and see each step: what was called, with which arguments, how long it took and what came back.
+- Follow a slow tool that the server runs as a task, answer its questions and stop it.
 - See the skills that a server offers, read them, and let a model load one after you allowed it.
 - Decide which calls may run. In the chat, the app asks by default before each tool that the server does not mark as read only.
 
@@ -67,6 +68,23 @@ The form for a tool comes from its input schema. A field that you leave empty is
 
 A server can ask you something while a tool runs (elicitation). The question appears as a form, or as an address that you can open.
 
+## Tasks
+
+A server can run a slow tool as a task ([MCP Tasks](https://modelcontextprotocol.io/extensions/tasks/overview)). It answers at once with an ID, and the app asks for the state until the task ends. The server decides which calls become a task. In the example server, `check_shelves` does. The scripted model runs it when you ask "Check the shelves."
+
+![A task in the chat asks a question. The panel shows its ID and each message about it.](docs/screenshots/task-chat.png)
+
+- The call shows the status message of the server. The **Task** tab in its details shows the ID and each message about the task.
+- A task can ask you something on the way. The question looks like any other question of a server.
+- **Stop** asks the server to stop the task. The app then says whether the server did. A server does not have to stop.
+- On a server with tasks, **Stop** in the first second of a call takes effect at the end of that second. The app has to know first whether the call became a task. A quick tool can finish in that time. A task whose ID comes later than that cannot be stopped.
+- The app waits at most 30 minutes, or for as long as the server keeps the task when that is shorter. Time in which a question waits for you does not count. After that the app asks the server to stop the task.
+- When you disconnect a server, the app first asks it to stop the tasks that it started for you. After a reload of the page this happens about three minutes later. If the app itself is ended, the server is not told.
+- The app keeps no tasks. You cannot come back to a task after a reload.
+- A question before a tool runs comes before the task starts, as for every tool.
+
+Tasks work only on a connection with protocol version `2026-07-28`. The extension is in beta, so this part can change. Tasks were tried with the example server and the scripted model only.
+
 ## Skills
 
 A server can offer skills ([SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension)). A skill is a folder with a `SKILL.md` and other files. It tells a model how to do one kind of task. The example server has one, `late-return`.
@@ -106,8 +124,7 @@ Read this before you let other people use your copy.
 ## What it does not do
 
 - It keeps no history. A chat ends with the page. A reload starts a new session. **Export** saves the chat as JSON.
-- It does not show the user interfaces that some tools bring (MCP Apps). It tells you when a tool has one.
-- It does not run tools as tasks (MCP Tasks). This is planned, see the [v3 plan](docs/v3/plan.md).
+- It does not show the user interfaces that some tools bring (MCP Apps). It tells you when a tool has one. This is planned, see the [v3 plan](docs/v3/plan.md).
 - It does not answer requests for model output from a server (sampling).
 - It does not connect with the old HTTP+SSE transport.
 

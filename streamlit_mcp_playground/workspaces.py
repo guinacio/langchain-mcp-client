@@ -22,7 +22,8 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from . import agent, models, skills
 from .asks import Asks
-from .connections import Connection, Running, explain
+from .calls import Running
+from .connections import Connection, explain
 from .loop import Loop
 from .runs import Run, closed_history
 from .security import Refused, Rules, check_command, check_url, fingerprint, kind_of, must_ask, redact, token_auth
@@ -42,6 +43,7 @@ from .types import (
     ServerView,
     SkillInfo,
     StdioServer,
+    TaskInfo,
     ToolCall,
     ToolCallChanged,
     TurnView,
@@ -134,6 +136,7 @@ class Workspace:
             or any(v.status == "connecting" for v in self.servers())
             or any(c.status in {"running", "waiting"} for c in list(self._calls.values()))
             or any(f.status == "running" for f in list(self._fetches.values()))
+            or any(c.leaving for c in list(self._connections.values()))
             or bool(self.asks())
         )
 
@@ -483,7 +486,8 @@ class Workspace:
                 }
                 for v in self.servers()
             ],
-            "chat": self.turns(),
+            # What came of a Stop arrives after the end of the turn. Only the table of calls has it.
+            "chat": [replace(t, steps=tuple(self._calls.get(s.id, s) for s in t.steps)) for t in self.turns()],
             "manual_calls": [c for c in list(self._calls.values()) if c.caller == "person"],
         }
         text = json.dumps(data, indent=2, ensure_ascii=False, default=_plain)
@@ -530,6 +534,8 @@ def _plain(value: Any) -> Any:
         return {k: v for k, v in shown.items() if v}
     if isinstance(value, datetime):
         return value.isoformat()
+    if isinstance(value, TaskInfo):
+        value = replace(value, id="(hidden)")  # who knows the ID of a task can ask some servers for its result
     if hasattr(value, "__dataclass_fields__"):
         return {name: getattr(value, name) for name in value.__dataclass_fields__}
     return str(value)

@@ -552,3 +552,56 @@ def test_a_selected_skill_that_is_gone_does_not_break_the_page(page):
     page.space.disconnect(name)
     page.run()
     assert "No skills yet" in page.text("none")
+
+
+# Tasks
+
+
+def test_a_task_by_hand_with_its_status_its_question_and_its_result(page):
+    connect(page.space)
+    page.run(goto="tools", tool=("library", "check_shelves"))
+    page.widget("number_input", "seconds").set_value(4)
+    page.click("Run tool")
+    call_id = page.test.session_state["last"]["library", "check_shelves"]
+    until(lambda: page.space.call(call_id).task)
+    page.run(open=("call", call_id), tab="task")
+    assert "Running as a task" in page.text("out")
+    assert "You ran it from Tools. The server runs it as a task" in page.text("panel-view")
+    assert page.space.call(call_id).task.id in page.text("panel-view")
+    until(page.space.asks)
+    page.run()
+    assert "Waiting for your answer" in page.text("out")
+    page.space.answer(Answer(page.space.asks()[0].id, "decline"))
+    finished(page.space, call_id)
+    page.run()
+    assert "matches the output schema" in page.text("out")
+    assert "tasks/update: decline" in page.text("panel-view")
+
+
+def test_the_panel_says_whether_the_server_runs_tasks(page):
+    file = str(Path(__file__).parent / "servers" / "tasks.py")
+    for name, mode, text in (("new", "", "Yes"), ("plain", "undeclared", "No"), ("old", "legacy", "2026-07-28")):
+        connect(page.space, python_server(name, file, mode))
+        page.run(open=("server", name))
+        assert re.search(rf"Tasks\W*(No, they need protocol )?{text}", page.text("panel-view"))
+
+
+def test_a_loud_task_is_text(page):
+    file = str(Path(__file__).parent / "servers" / "tasks.py")
+    connect(page.space, python_server("odd", file))
+    call_id = page.space.run_tool("odd", "loud", {})
+    until(lambda: (t := page.space.call(call_id).task) and t.message)
+    page.run(open=("call", call_id), tab="task", goto="tools", tool=("odd", "loud"), last={("odd", "loud"): call_id})
+    for key in ("out", "panel-view"):
+        assert "<b onclick=x>" in page.text(key)
+        assert all(node.tag != "b" or "onclick" not in str(node.attributes) for node in walk(page.trees[key]))
+    page.space.cancel_call(call_id)
+
+
+def test_the_task_tab_is_gone_for_a_call_that_is_no_task(page):
+    connect(page.space)
+    call_id = page.space.run_tool("library", "search_books", {"query": "x"})
+    finished(page.space, call_id)
+    page.run(open=("call", call_id), tab="task")
+    assert "tools/call" in page.text("panel-view")
+    assert "taskId" not in page.text("panel-view")

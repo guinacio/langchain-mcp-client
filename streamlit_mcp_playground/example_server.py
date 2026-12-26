@@ -16,13 +16,17 @@ from typing import Annotated, Any, Literal
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillsDirectoryProvider
+from fastmcp.utilities.tasks import TaskConfig
 from fastmcp.utilities.types import Image
+from fastmcp_tasks import TasksExtension
 from mcp.types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
 server = FastMCP("Library desk", instructions="Search books, see loans, renew loans and cancel holds.")
 # One skill: how to work out the fee for a late book. The files are in the folder example_skills.
 server.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "example_skills"))
+# Tasks for the tool check_shelves. They live in the memory of this process, for at most 15 minutes.
+server.add_extension(TasksExtension())
 MODERN = "2026-07-28"
 READ = ToolAnnotations(read_only_hint=True)
 Subject = Literal["fiction", "science", "history", "travel"]
@@ -142,30 +146,36 @@ async def renew_loan(
     if loan[4] == 0:
         raise ToolError("This loan has no renewals left.")
     if weeks is None:
-        weeks = await _ask_weeks(ctx, loan[1])
-        if isinstance(weeks, InputRequiredResult):
-            return weeks  # type: ignore[return-value]  # the client asks the person and calls again
+        answer = _reply(ctx, "weeks")
+        if answer is None:
+            answer = await _ask(ctx, "weeks", f"For how many weeks do you want to renew {loan[1]}?", Weeks)
+        if isinstance(answer, InputRequiredResult):
+            return answer  # type: ignore[return-value]  # the client asks the person and calls again
+        if not answer:
+            raise ToolError("Not renewed, because the question was not answered.")
+        weeks = Weeks(**answer).weeks
     loan[2] += timedelta(weeks=weeks)
     loan[4] -= 1
     return Renewal(loan_id=loan_id, due=loan[2], renewals_left=loan[4])
 
 
-async def _ask_weeks(ctx: Context, title: str) -> Any:
-    """Modern and legacy connections ask in different ways."""
-    question = f"For how many weeks do you want to renew {title}?"
-    if ctx.request_context.protocol_version < MODERN:
-        answer = await ctx.elicit(question, response_type=Weeks)
-        action, content = answer.action, {"weeks": answer.data.weeks} if answer.action == "accept" else None
-    elif not ctx.input_responses:
-        form = ElicitRequestFormParams(message=question, requested_schema=Weeks.model_json_schema())
-        ask = ElicitRequest(method="elicitation/create", params=form)
-        return InputRequiredResult(result_type="input_required", input_requests={"weeks": ask})
-    else:
-        reply = ctx.input_responses["weeks"]
-        action, content = reply.action, reply.content
-    if action != "accept" or not content:
-        raise ToolError("Not renewed, because the question was not answered.")
-    return Weeks(**content).weeks
+def _reply(ctx: Context, key: str) -> dict[str, Any] | None:
+    """The answer that came with this call. None when nothing was asked yet, empty when the person said no."""
+    if not ctx.input_responses:
+        return None
+    reply = ctx.input_responses[key]
+    return dict(reply.content or {}) if reply.action == "accept" else {}
+
+
+async def _ask(ctx: Context, key: str, question: str, form: type[BaseModel]) -> dict[str, Any] | InputRequiredResult:
+    """Ask the person. On a modern connection the tool ends here, and runs again with the answer."""
+    request = ctx.request_context  # None inside a task, and only a modern connection has tasks
+    if request is not None and request.protocol_version < MODERN:
+        answer = await ctx.elicit(question, response_type=form)
+        return answer.data.model_dump() if answer.action == "accept" else {}
+    params = ElicitRequestFormParams(message=question, requested_schema=form.model_json_schema())
+    ask = ElicitRequest(method="elicitation/create", params=params)
+    return InputRequiredResult(result_type="input_required", input_requests={key: ask})
 
 
 @server.tool(title="Cancel hold", annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
@@ -217,6 +227,42 @@ async def yearly_report(
         await ctx.report_progress(step, steps, f"month {step * 2 + 1} and {step * 2 + 2}")
         await asyncio.sleep(seconds / steps)
     return f"In {year}, members borrowed {4000 + year % 100 * 37} books and returned all but {year % 9 + 2}."
+
+
+class Move(BaseModel):
+    move: bool = Field(description="Yes puts the book back on its own shelf")
+
+
+class ShelfCheck(BaseModel):
+    shelves: int
+    books: int
+    moved: list[str]
+
+
+@server.tool(
+    title="Check shelves",
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False),
+    task=TaskConfig(mode="optional", poll_interval=timedelta(seconds=1)),
+)
+async def check_shelves(
+    ctx: Context, seconds: Annotated[float, Field(ge=0, le=600, description="How long it takes")] = 8
+) -> ShelfCheck:
+    """Compare each shelf with the catalogue. Slow, so it runs as a task when the client can do that. Asks once."""
+    shelves = ("fiction", "science", "history", "travel")
+    answer = _reply(ctx, "move")
+    # A task ends when it asks, and starts again with the answer. So the second run goes on where the first one asked.
+    for number, shelf in enumerate(shelves):
+        if answer is not None and number < 2:
+            continue
+        await ctx.report_progress(number, len(shelves), f"Shelf {number + 1} of {len(shelves)}: {shelf}")
+        await asyncio.sleep(seconds / len(shelves))
+        if number == 1 and answer is None:
+            asked = await _ask(ctx, "move", "In Patagonia is on the science shelf. Move it to travel?", Move)
+            if isinstance(asked, InputRequiredResult):
+                return asked  # type: ignore[return-value]
+            answer = asked
+    moved = ["In Patagonia"] if answer and answer.get("move") else []
+    return ShelfCheck(shelves=len(shelves), books=sum(book[4] for book in CATALOGUE), moved=moved)
 
 
 @server.resource("library://rules", title="Loan rules", mime_type="text/plain")

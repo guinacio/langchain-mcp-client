@@ -53,7 +53,7 @@ def test_the_example_over_stdio_and_http(library):
     view = space.server(name)
     assert [t.name for t in view.tools][:2] == ["search_books", "list_loans"]
     assert (len(view.tools), len(view.resources), len(view.prompts)) == (
-        6,
+        7,
         6,
         2,
     )  # the files of the skill are resources too

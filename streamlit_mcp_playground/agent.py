@@ -23,7 +23,8 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from mcp import types as mcp
 
 from .asks import Asks
-from .connections import Connection, Running, explain
+from .calls import Running
+from .connections import Connection, explain
 from .convert import expands_to_more
 from .runs import Run
 from .security import Refused, kind_of, must_ask, visible

@@ -349,7 +349,9 @@ def test_a_long_argument_is_shown_whole_before_the_button(page: Page) -> None:
     expect(card).to_contain_text("This is long: 121 lines")
     assert card.evaluate("""card => [card, ...card.querySelectorAll('*')].every(el =>
         el.scrollHeight <= el.clientHeight + 1 || getComputedStyle(el).overflowY === 'visible')""")
-    text, button = card.locator("dd").bounding_box(), card.get_by_role("button", name="Allow once").bounding_box()
+    # Both places are read in one step, because the page can still be scrolling to the card.
+    text, button = card.evaluate("""card => [card.querySelector('dd'), card.querySelector('footer .primary')].map(
+        el => el.getBoundingClientRect().toJSON())""")
     assert text["height"] > 60 * 15 and button["y"] >= text["y"] + text["height"]
     card.get_by_role("button", name="Decline").click()
 
@@ -668,3 +670,51 @@ def test_hostile_skills_are_shown_as_text(page: Page) -> None:
     assert page.evaluate("window.pwned") is None
     assert page.locator("img[src=x], [onerror], a[href^=javascript]").count() == 0
     assert page.locator(".mcp script").count() == 0
+
+
+def test_a_task_in_the_chat_with_a_question_on_the_way(page: Page) -> None:
+    start_example(page)
+    page.locator(".try", has_text="Check the shelves").click()
+    page.locator(".decide").get_by_role("button", name="Allow once").click()
+    step = page.locator(".step.call")
+    expect(step).to_contain_text("Shelf 1 of 4: fiction")
+    step.click()
+    expect(page.locator("aside")).to_contain_text("The server runs it as a task")
+    page.locator("aside").get_by_role("tab", name="Task").click()
+    expect(page.locator("aside pre.code")).to_contain_text('"taskId"')
+    expect(page.locator("aside pre.code")).to_contain_text("tasks/get: working")
+    form = page.locator("[class*=st-key-asked-]")
+    expect(form).to_contain_text("Move it to travel?")
+    form.get_by_role("combobox").click()
+    page.get_by_role("option", name="Yes").click()
+    form.get_by_role("button", name="Send answer").click()
+    expect(form).to_be_hidden()
+    expect(page.locator(".step.call.done")).to_have_count(1)
+    expect(page.get_by_text("I checked 4 shelves")).to_contain_text("In Patagonia")
+    expect(page.locator("aside pre.code").last).to_contain_text("tasks/update: accept")
+
+
+def test_stop_a_task_on_the_tools_page(page: Page) -> None:
+    start_example(page)
+    go(page, "Tools")
+    page.locator(".list").get_by_text("check_shelves").click()
+    page.locator(".st-key-run-tool button").click()
+    out = page.locator(".out")
+    expect(out).to_contain_text("Running as a task")
+    expect(page.locator("[class*=st-key-asked-]")).to_contain_text("library asks")
+    out.get_by_role("button", name="Stop").click()  # while the question is open
+    expect(out).to_contain_text("The server has stopped the task.")
+    expect(page.locator("[class*=st-key-asked-]")).to_have_count(0)
+    page.locator(".st-key-run-tool button").click()
+    expect(out).to_contain_text("Running as a task")
+
+
+def test_a_reload_during_a_task(page: Page) -> None:
+    start_example(page)
+    page.locator(".try", has_text="Check the shelves").click()
+    page.locator(".decide").get_by_role("button", name="Allow once").click()
+    expect(page.locator(".step.call")).to_contain_text("Shelf 1 of 4: fiction")
+    page.reload()
+    expect(page.get_by_text("What would you like to connect?")).to_be_visible(timeout=30_000)
+    start_example(page)
+    expect(page.locator(".try")).not_to_have_count(0)

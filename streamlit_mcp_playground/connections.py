@@ -11,10 +11,9 @@ import itertools
 import os
 import tempfile
 import time
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,36 +24,23 @@ from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from fastmcp.skills import SkillsClientExtension
 from mcp import MCPError
 from mcp import types as mcp
+from pydantic import ValidationError
 
-from . import convert, skills
+from . import convert, skills, tasks
 from .asks import Asks
+from .calls import Progress, Running, Update, outcome
 from .clock import Clock
 from .oauth import SignIn
 from .security import Home, Refused, Rules, check_url, client_factory, environment, redact, token_auth, visible
-from .types import Ask, ContentBlock, Fetch, ServerView, SkillFile, SkillInfo, StdioServer, ToolCall
+from .types import Ask, ContentBlock, Fetch, ServerView, SkillFile, SkillInfo, StdioServer
 
 CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
 CALL_LIMIT = 300.0
 LIST_LIMIT = 30.0
 LOG_SHOWN = 4000
-PROGRESS_PAUSE = 0.2  # seconds between two reports that the page shows
 REFRESH_PAUSE = 1.0
+SETTLE_LIMIT = 3.0  # to stop the tasks of a server before the client closes
 MAX_EVENT = 32 * 1024 * 1024
-# A check can take up to its limit. Here it does not stop the loop that all sessions share.
-_checks = ThreadPoolExecutor(2, "schema-check")
-
-Update = Callable[[ToolCall], None]
-
-
-@dataclass
-class Running:
-    """A call in progress. The clock stops while the server waits for an answer from the person."""
-
-    call: ToolCall
-    clock: Clock = field(default_factory=Clock)
-    turn_clock: Clock | None = None
-    asks: set[str] = field(default_factory=set)  # questions that close together with the call
-
 
 _current: ContextVar[Running | None] = ContextVar("current_call", default=None)
 
@@ -83,6 +69,9 @@ class Connection:
         self._sign_in: asyncio.Task[None] | None = None
         self._given_up: str | None = None
         self._refresh = asyncio.Event()
+        self._following: set[str] = set()  # calls in progress on a server that can turn them into tasks
+        self._leaving: set[asyncio.Task[None]] = set()  # calls that the person stopped, and the server must hear of it
+        self._ending = asyncio.Event()  # the client is about to close
         self._http_status = 200  # the last one. The library does not pass it on with an error.
         self._task = asyncio.create_task(self._own())
 
@@ -91,6 +80,11 @@ class Connection:
         if self._client is None:
             raise Refused(f"{self.view.server.name} is not connected.")
         return self._client
+
+    @property
+    def leaving(self) -> bool:
+        """The server is being asked to stop a task. What it says is still to come."""
+        return bool(self._leaving)
 
     def _set(self, **changes: Any) -> None:
         self.view = replace(self.view, **changes)
@@ -108,7 +102,8 @@ class Connection:
                 message_handler=self._on_message,
                 log_handler=_no_log,
                 client_info=mcp.Implementation(name="mcp-playground", version="2"),
-                extensions=[SkillsClientExtension()],  # only says that this app knows skills (SEP-2640)
+                # The first one only says that this app knows skills (SEP-2640).
+                extensions=[SkillsClientExtension(), tasks.TasksClientExtension()],
             )
             async with client:
                 # The library drops a result that does not match the output schema. This app shows it, and says so.
@@ -119,6 +114,7 @@ class Connection:
                 self._close_sign_in()
                 self._set(status="ready", error=None, protocol=client.protocol_version, log=self._read_log(), **lists)
                 await self._wait(client)
+                await self._settle()
         except asyncio.CancelledError:
             if self._given_up is None:
                 self._set(status="closed", log=self._read_log())
@@ -136,6 +132,9 @@ class Connection:
         finally:
             timer.cancel()
             self._client = None
+            self._ending.set()
+            for job in self._leaving:
+                job.cancel()
             self._close_sign_in()
             if self._log:
                 self._log.unlink(missing_ok=True)
@@ -196,6 +195,13 @@ class Connection:
             if log != self.view.log:
                 self._set(log=log)
 
+    async def _settle(self) -> None:
+        """End the calls that are, or could become, a task. On a disconnect the server is first asked to stop them."""
+        self._ending.set()
+        end = time.monotonic() + SETTLE_LIMIT
+        while (self._following or (self._stop.is_set() and self._leaving)) and time.monotonic() < end:  # noqa: ASYNC110
+            await asyncio.sleep(0.02)  # both sets change on their own, and one after the other
+
     async def _look_again(self, client: Client[Any]) -> None:
         """Read the lists again. When that fails, the old lists stay and the connection too."""
         work = asyncio.create_task(self._lists(client, again=True))
@@ -232,7 +238,7 @@ class Connection:
                 return ()
 
         can = client.server_capabilities
-        found: dict[str, Any] = {"tools": (), "resources": (), "prompts": ()}
+        found: dict[str, Any] = {"tools": (), "resources": (), "prompts": (), "has_tasks": tasks.offered_by(client)}
         if can is None or can.tools is not None:
             found["tools"] = tuple(convert.tool(raw) for raw in await client.list_tools())
         if can is None or can.resources is not None:
@@ -325,6 +331,8 @@ class Connection:
         running = _current.get()
         if running is None and len(self._running) == 1:
             running = next(iter(self._running.values()))
+        if running and running.over:
+            raise Refused("The call was stopped.")
         form = isinstance(params, mcp.ElicitRequestFormParams)
         ask = Ask(
             id=self._asks.new_id(),
@@ -340,82 +348,123 @@ class Connection:
         clocks = [r.clock for r in ([running] if running else self._running.values())]
         clocks += [] if running else list(self._fetching)
         clocks += [running.turn_clock] if running and running.turn_clock else []
+        if running:
+            running.sent = None
         answer = await _with_paused(clocks, self._asks.ask(ask))
+        if running:
+            running.sent = time.monotonic()
         return ElicitResult(action=answer.action, content=answer.content if form else None)
 
     # Commands -------------------------------------------------------------------------------------------------
 
     async def call(self, running: Running, update: Update, limit: float = CALL_LIMIT) -> mcp.CallToolResult | None:
         """Run one tool. `update` gets every state of the call. Returns None when the call itself failed."""
-        running.clock = Clock()
-
-        def change(**changes: Any) -> None:
-            running.call = replace(running.call, **changes)
-            update(running.call)
-
-        shown, last, later = 0.0, "", None
-
-        def show() -> None:
-            nonlocal shown, later
-            shown, later = time.monotonic(), None
-            if running.call.status == "running":
-                change(progress=last)
-
-        async def on_progress(done: float, total: float | None, message: str | None) -> None:
-            nonlocal last, later
-            share = f"{done / total:.0%}" if total else f"{done:g}"
-            last = f"{share} {(message or '')[:200]}".strip()
-            if later is None:  # a server can send thousands of these. The page gets the newest one.
-                wait = max(0.0, shown + PROGRESS_PAUSE - time.monotonic())
-                later = asyncio.get_running_loop().call_later(wait, show)
-
+        running.clock, running.update = Clock(), update
         if self._client is None:
-            change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
+            running.change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
             return None
-        client = self._client
         token = _current.set(running)
         self._running[running.call.id] = running
-        change(status="running")
-        name, arguments = running.call.tool, running.call.arguments
+        running.change(status="running")
+        task: tasks.Task | None = None
+        if tasks.offered_by(self._client):
+            self._following.add(running.call.id)
         try:
-            work = client.call_tool_mcp(name, arguments, progress_handler=on_progress)
-            result = await running.clock.run(work, limit)
+            result = await self._send(self._client, running, limit)
+            if isinstance(result, tasks.Started):
+                task = _task(self._client, running, result)
+                result = await self._until_the_end(asyncio.create_task(task.follow()))
             took = running.clock.ms
-            outcome = await self._outcome(name, result)
+            tool = next((t for t in self.view.tools if t.name == running.call.tool), None)
+            found = await outcome(result, tool)
         except asyncio.CancelledError:
-            change(status="cancelled", duration_ms=running.clock.ms, progress=None)
+            running.change(status="cancelled", duration_ms=running.clock.ms, progress=None)
             raise
         except TimeoutError:
             text = f"No result after {limit:.0f} seconds. It may still be running on the server."
-            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            running.change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
             return None
         except Exception as error:  # the person reads why, and the model gets the same text
             text = redact(explain(error, self._http_status)[1], [self._secret])
-            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            running.change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
             return None
         finally:
-            if later:
-                later.cancel()
             _current.reset(token)
             self._running.pop(running.call.id, None)
             # On a legacy connection the question does not run inside the call, so it does not end with it.
             self._asks.close(running.asks)
             self._close_loose_asks()
-        change(progress=None, duration_ms=took, **outcome)
+            running.over = True
+            self._following.discard(running.call.id)
+            if task and not task.ended:
+                self._leave(task.stop())
+        running.change(progress=None, duration_ms=took, **found)
         return result
 
-    async def _outcome(self, name: str, result: mcp.CallToolResult) -> dict[str, Any]:
-        content = convert.blocks(result.content)
-        if result.is_error:
-            text = "\n".join(b.text for b in content if b.kind == "text") or "The tool reported an error without text."
-            return {"status": "error", "error": text, "content": content, "structured": result.structured_content}
-        found: dict[str, Any] = {"status": "done", "content": content, "structured": result.structured_content}
-        schema = next((t.output_schema for t in self.view.tools if t.name == name), None)
-        if schema:
-            work = _checks.submit(convert.schema_errors, result.structured_content, schema)
-            errors = await asyncio.wrap_future(work)
-            found |= {"schema_ok": None if errors is None else not errors, "schema_error": "\n".join(errors or [])}
-        return found
+    async def _send(self, client: Client[Any], running: Running, limit: float) -> mcp.CallToolResult:
+        """The request `tools/call`, until the server answers it."""
+        progress = Progress(running)
+        call, running.sent = running.call, time.monotonic()
+        request = client.call_tool_mcp(call.tool, call.arguments, progress_handler=progress.report)
+        try:
+            if not tasks.offered_by(client):
+                return await running.clock.run(request, limit)
+            work = asyncio.create_task(request)
+            try:
+                return await running.clock.run(self._until_the_end(asyncio.shield(work)), limit)
+            except (asyncio.CancelledError, Refused):
+                if running.sent is None:  # a question is open. No answer may go out any more.
+                    work.cancel()
+                self._leave(self._late(client, running, work))
+                raise
+            except TimeoutError:
+                await _cancelled(work)
+                raise
+        finally:
+            progress.close()
+
+    @staticmethod
+    async def _late(client: Client[Any], running: Running, work: asyncio.Task[mcp.CallToolResult]) -> None:
+        """The call ended here before the server answered.
+
+        The answer can be the ID of a task, and without it nobody can stop the task. So this waits for a moment. When
+        the server takes longer, it runs the tool as an ordinary call, and that ends together with the request.
+        """
+        try:
+            left = tasks.CREATED_WITHIN - (time.monotonic() - (running.sent or 0))
+            await asyncio.wait({work}, timeout=max(0.0, left))
+            if not work.done() or work.cancelled() or work.exception():
+                return
+            if isinstance(found := work.result(), tasks.Started):
+                await _task(client, running, found).stop()
+            elif running.call.status == "cancelled":
+                running.change(error="The tool had already finished on the server.")
+        except Refused:
+            pass  # a task that this app cannot name, so it cannot stop it
+        finally:
+            await _cancelled(work)
+
+    async def _until_the_end(self, work: asyncio.Future[mcp.CallToolResult]) -> mcp.CallToolResult:
+        """The result of `work`. When the client closes, nothing can end here any more."""
+        ending = asyncio.create_task(self._ending.wait())
+        try:
+            await asyncio.wait({work, ending}, return_when=asyncio.FIRST_COMPLETED)
+            if work.done():
+                return work.result()
+            raise Refused("The connection ended before the call did.")
+        finally:
+            ending.cancel()
+            await _cancelled(work)
+
+    def _leave(self, work: Coroutine[Any, Any, None]) -> None:
+        job = asyncio.create_task(work)
+        self._leaving.add(job)
+
+        def done(_: object) -> None:
+            self._leaving.discard(job)
+            self._on_change()
+
+        job.add_done_callback(done)
 
     async def read(self, fetch: Fetch, uri: str, update: Callable[[Fetch], None]) -> None:
         async def work() -> dict[str, Any]:
@@ -481,6 +530,17 @@ class Connection:
             self._loose_asks.clear()
 
 
+def _task(client: Client[Any], running: Running, started: tasks.Started) -> tasks.Task:
+    if not tasks.offered_by(client):
+        raise Refused("The server answered with a task, but it did not say that it supports tasks.")
+    return tasks.Task(client, running, tasks.read(started.raw))
+
+
+async def _cancelled(work: asyncio.Future[Any]) -> None:
+    work.cancel()
+    await asyncio.gather(work, return_exceptions=True)
+
+
 async def _with_paused(clocks: list[Clock], work: Any) -> Any:
     if not clocks:
         return await work
@@ -509,6 +569,10 @@ def explain(error: BaseException, http_status: int = 200) -> tuple[bool, str]:
             if http_status >= 400 and cause.code == mcp.INTERNAL_ERROR:
                 return _http(http_status)
             return False, cause.message or f"The server sent error {cause.code}."
+        if isinstance(cause, ValidationError):  # its own text is long and has an address in it
+            first = cause.errors(include_url=False, include_input=False)[0]
+            what = f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}"
+            return False, f"The server sent an answer that is not valid. {visible(what[:300], lines=False)}"
         if isinstance(cause, FileNotFoundError):
             return False, f"The command was not found: {cause.filename or ''}".strip(": ")
         if isinstance(cause, PermissionError):
