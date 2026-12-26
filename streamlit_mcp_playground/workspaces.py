@@ -22,7 +22,8 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from . import agent, models, skills
 from .asks import Asks
-from .connections import Connection, Running, explain
+from .calls import Running
+from .connections import Connection, explain
 from .loop import Loop
 from .runs import Run, closed_history
 from .security import Refused, Rules, check_command, check_url, fingerprint, kind_of, must_ask, redact, token_auth

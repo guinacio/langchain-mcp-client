@@ -12,9 +12,8 @@ import os
 import tempfile
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,33 +27,18 @@ from mcp import types as mcp
 
 from . import convert, skills
 from .asks import Asks
+from .calls import Progress, Running, Update, outcome
 from .clock import Clock
 from .oauth import SignIn
 from .security import Home, Refused, Rules, check_url, client_factory, environment, redact, token_auth, visible
-from .types import Ask, ContentBlock, Fetch, ServerView, SkillFile, SkillInfo, StdioServer, ToolCall
+from .types import Ask, ContentBlock, Fetch, ServerView, SkillFile, SkillInfo, StdioServer
 
 CONNECT_LIMIT = 90.0  # seconds. The first start of a `uvx` or `npx` server downloads it.
 CALL_LIMIT = 300.0
 LIST_LIMIT = 30.0
 LOG_SHOWN = 4000
-PROGRESS_PAUSE = 0.2  # seconds between two reports that the page shows
 REFRESH_PAUSE = 1.0
 MAX_EVENT = 32 * 1024 * 1024
-# A check can take up to its limit. Here it does not stop the loop that all sessions share.
-_checks = ThreadPoolExecutor(2, "schema-check")
-
-Update = Callable[[ToolCall], None]
-
-
-@dataclass
-class Running:
-    """A call in progress. The clock stops while the server waits for an answer from the person."""
-
-    call: ToolCall
-    clock: Clock = field(default_factory=Clock)
-    turn_clock: Clock | None = None
-    asks: set[str] = field(default_factory=set)  # questions that close together with the call
-
 
 _current: ContextVar[Running | None] = ContextVar("current_call", default=None)
 
@@ -347,75 +331,47 @@ class Connection:
 
     async def call(self, running: Running, update: Update, limit: float = CALL_LIMIT) -> mcp.CallToolResult | None:
         """Run one tool. `update` gets every state of the call. Returns None when the call itself failed."""
-        running.clock = Clock()
-
-        def change(**changes: Any) -> None:
-            running.call = replace(running.call, **changes)
-            update(running.call)
-
-        shown, last, later = 0.0, "", None
-
-        def show() -> None:
-            nonlocal shown, later
-            shown, later = time.monotonic(), None
-            if running.call.status == "running":
-                change(progress=last)
-
-        async def on_progress(done: float, total: float | None, message: str | None) -> None:
-            nonlocal last, later
-            share = f"{done / total:.0%}" if total else f"{done:g}"
-            last = f"{share} {(message or '')[:200]}".strip()
-            if later is None:  # a server can send thousands of these. The page gets the newest one.
-                wait = max(0.0, shown + PROGRESS_PAUSE - time.monotonic())
-                later = asyncio.get_running_loop().call_later(wait, show)
-
+        running.clock, running.update = Clock(), update
         if self._client is None:
-            change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
+            running.change(status="error", duration_ms=0, error=f"{self.view.server.name} is not connected.")
             return None
-        client = self._client
         token = _current.set(running)
         self._running[running.call.id] = running
-        change(status="running")
-        name, arguments = running.call.tool, running.call.arguments
+        running.change(status="running")
         try:
-            work = client.call_tool_mcp(name, arguments, progress_handler=on_progress)
-            result = await running.clock.run(work, limit)
+            result = await self._send(self._client, running, limit)
             took = running.clock.ms
-            outcome = await self._outcome(name, result)
+            tool = next((t for t in self.view.tools if t.name == running.call.tool), None)
+            found = await outcome(result, tool)
         except asyncio.CancelledError:
-            change(status="cancelled", duration_ms=running.clock.ms, progress=None)
+            running.change(status="cancelled", duration_ms=running.clock.ms, progress=None)
             raise
         except TimeoutError:
             text = f"No result after {limit:.0f} seconds. It may still be running on the server."
-            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            running.change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
             return None
         except Exception as error:  # the person reads why, and the model gets the same text
             text = redact(explain(error, self._http_status)[1], [self._secret])
-            change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
+            running.change(status="error", duration_ms=running.clock.ms, error=text, progress=None)
             return None
         finally:
-            if later:
-                later.cancel()
             _current.reset(token)
             self._running.pop(running.call.id, None)
             # On a legacy connection the question does not run inside the call, so it does not end with it.
             self._asks.close(running.asks)
             self._close_loose_asks()
-        change(progress=None, duration_ms=took, **outcome)
+        running.change(progress=None, duration_ms=took, **found)
         return result
 
-    async def _outcome(self, name: str, result: mcp.CallToolResult) -> dict[str, Any]:
-        content = convert.blocks(result.content)
-        if result.is_error:
-            text = "\n".join(b.text for b in content if b.kind == "text") or "The tool reported an error without text."
-            return {"status": "error", "error": text, "content": content, "structured": result.structured_content}
-        found: dict[str, Any] = {"status": "done", "content": content, "structured": result.structured_content}
-        schema = next((t.output_schema for t in self.view.tools if t.name == name), None)
-        if schema:
-            work = _checks.submit(convert.schema_errors, result.structured_content, schema)
-            errors = await asyncio.wrap_future(work)
-            found |= {"schema_ok": None if errors is None else not errors, "schema_error": "\n".join(errors or [])}
-        return found
+    async def _send(self, client: Client[Any], running: Running, limit: float) -> mcp.CallToolResult:
+        """The request `tools/call`, until the server answers it."""
+        progress = Progress(running)
+        try:
+            call = running.call
+            work = client.call_tool_mcp(call.tool, call.arguments, progress_handler=progress.report)
+            return await running.clock.run(work, limit)
+        finally:
+            progress.close()
 
     async def read(self, fetch: Fetch, uri: str, update: Callable[[Fetch], None]) -> None:
         async def work() -> dict[str, Any]:
